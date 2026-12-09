@@ -13,6 +13,7 @@ import {
 } from './format.js';
 import {
   activeStats,
+  doneStats,
   paneerTotals,
   expensesToCsv,
   filterOrders,
@@ -35,6 +36,7 @@ const SHORT = {
   sparkle: 'Sparkle',
 };
 const SOCIETY_TONES = new Set(Object.keys(SHORT));
+const PAYERS = ['Taruna Bhatia', 'Gaurav Bhatia', 'Vandana Singh', 'Gautam Singh'];
 
 const state = {
   forceSetup: false,
@@ -103,10 +105,7 @@ function renderControls() {
   const el = document.querySelector('#controls');
   if (!el) return;
   if (state.tab === 'orders') el.innerHTML = orderControls();
-  if (state.tab === 'expenses') {
-    el.innerHTML = expenseControls();
-    fillPayers();
-  }
+  if (state.tab === 'expenses') el.innerHTML = expenseControls();
   if (state.tab === 'reports') el.innerHTML = reportControls();
 }
 
@@ -383,7 +382,6 @@ async function refresh(options = {}) {
       if (to && document.activeElement !== to) to.value = state.to;
       paintChips('[data-action="preset"]', state.preset);
     }
-    if (state.tab === 'expenses') fillPayers();
     renderResults();
     if (!quiet) toast('');
   } catch (error) {
@@ -469,8 +467,8 @@ async function saveExpense(form) {
     showFormError('Enter the item.');
     return;
   }
-  if (paidBy.length < 2) {
-    showFormError('Enter who paid.');
+  if (!PAYERS.includes(paidBy)) {
+    showFormError('Choose who paid.');
     return;
   }
   if (amount == null) {
@@ -496,7 +494,6 @@ async function saveExpense(form) {
     setField(form, 'amount', '');
     setField(form, 'note', '');
     form.querySelector('[name="item"]').focus();
-    fillPayers();
     renderResults();
   } catch (error) {
     showFormError(error.message);
@@ -513,7 +510,6 @@ async function removeExpense(id) {
     await postAdmin(currentUrl(), { action: 'deleteExpense', pin: state.pin, id });
     state.expenses = state.expenses.filter((expense) => expense.id !== id);
     state.pendingDelete = '';
-    fillPayers();
     renderResults();
   } catch (error) {
     toast(error.message);
@@ -643,11 +639,15 @@ function expenseControls() {
       <label>Date <input name="date" type="date" required value="${state.today}"></label>
       <label>Item <input name="item" required maxlength="80" placeholder="Milk, packets, transport" autocomplete="off"></label>
       <label>Amount <input name="amount" inputmode="decimal" required placeholder="0" autocomplete="off"></label>
-      <label>Who paid <input name="paidBy" list="payers" required maxlength="40" placeholder="Name" autocomplete="off"></label>
+      <label>Who paid
+        <select name="paidBy" required>
+          <option value="">Choose</option>
+          ${PAYERS.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')}
+        </select>
+      </label>
       <label>Note <input name="note" maxlength="200" placeholder="Optional" autocomplete="off"></label>
       <button type="submit" id="expense-submit">Add expense</button>
     </form>
-    <datalist id="payers"></datalist>
     <p id="form-error" class="error" hidden></p>
   `;
 }
@@ -689,23 +689,39 @@ function orderResults() {
     ? `<p class="muted">Showing 200 of ${shown.length}. Search to narrow the list.</p>`
     : '';
   const paneer = paneerTotals(shown);
+  const done = state.view === 'done';
   return `
     <section class="stats">
-      <article><span>Active</span><strong>${stats.active}</strong></article>
-      <article><span>To deliver</span><strong>${stats.toDeliver}</strong></article>
-      <article><span>To collect</span><strong>${escapeHtml(formatInr(stats.toCollect))}</strong></article>
+      ${done ? doneHeadline(shown) : `
+        <article><span>Active</span><strong>${stats.active}</strong></article>
+        <article><span>To deliver</span><strong>${stats.toDeliver}</strong></article>
+        <article><span>To collect</span><strong>${escapeHtml(formatInr(stats.toCollect))}</strong></article>
+      `}
     </section>
     <section class="stats types" aria-label="Paneer ordered">
       ${paneer.map((row) => `
         <article>
           <span>${escapeHtml(row.type)}</span>
-          <strong>${escapeHtml(formatGrams(row.grams))}</strong>
-          <small>${row.orders} ${row.orders === 1 ? 'order' : 'orders'} · ${escapeHtml(formatInr(row.amount))}</small>
+          <div class="qty">
+            <p><small>Delivered</small><strong>${escapeHtml(formatGrams(row.deliveredGrams))}</strong></p>
+            ${done
+              ? `<p><small>Collected</small><strong>${escapeHtml(formatInr(row.amount))}</strong></p>`
+              : `<p><small>Pending</small><strong>${escapeHtml(formatGrams(row.pendingGrams))}</strong></p>`}
+          </div>
         </article>
       `).join('')}
     </section>
     <p class="muted">Tap Delivered or Paid. Tap again if you marked it by mistake. ${escapeHtml(refreshedLine())}</p>
     ${visible.length ? `<div class="cards">${visible.map(orderCard).join('')}</div>${more}` : `<p class="empty">${escapeHtml(emptyOrders())}</p>`}
+  `;
+}
+
+function doneHeadline(orders) {
+  const stats = doneStats(orders);
+  return `
+    <article><span>Done</span><strong>${stats.done}</strong></article>
+    <article><span>Delivered</span><strong>${escapeHtml(formatGrams(stats.deliveredGrams))}</strong></article>
+    <article><span>Collected</span><strong>${escapeHtml(formatInr(stats.collected))}</strong></article>
   `;
 }
 
@@ -856,13 +872,6 @@ function refreshedLine() {
   if (!state.loadedAt) return 'New orders appear automatically.';
   const time = state.loadedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   return `Updated ${time}. New orders appear automatically.`;
-}
-
-function fillPayers() {
-  const list = document.querySelector('#payers');
-  if (!list) return;
-  const names = [...new Set(state.expenses.map((expense) => expense.paidBy).filter(Boolean))];
-  list.innerHTML = names.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
 }
 
 function syncPresetRange() {

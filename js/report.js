@@ -229,17 +229,34 @@ export function sortForView(orders) {
 
 const PANEER_TYPES = ['Malai Paneer', 'Low Fat Paneer'];
 
+function gramsOf(orders) {
+  return orders.reduce((total, order) => total + (Number(order.grams) || 0), 0);
+}
+
 export function paneerTotals(orders) {
   const list = orders.map(normalizeOrder);
   return PANEER_TYPES.map((type) => {
     const matched = list.filter((order) => order.paneerType.toLowerCase() === type.toLowerCase());
+    const delivered = matched.filter((order) => order.delivered);
+    const pending = matched.filter((order) => !order.delivered);
     return {
       type,
       orders: matched.length,
-      grams: matched.reduce((total, order) => total + (Number(order.grams) || 0), 0),
+      grams: gramsOf(matched),
+      deliveredGrams: gramsOf(delivered),
+      pendingGrams: gramsOf(pending),
       amount: sumAmounts(matched),
     };
   });
+}
+
+export function doneStats(orders) {
+  const list = orders.map(normalizeOrder);
+  return {
+    done: list.length,
+    deliveredGrams: gramsOf(list),
+    collected: sumAmounts(list),
+  };
 }
 
 export function activeStats(orders) {

@@ -4,6 +4,7 @@ import { csvCell, formatInr, parseAmount, toCsv } from '../js/format.js';
 import { isScriptUrl } from '../js/api.js';
 import {
   activeStats,
+  doneStats,
   paneerTotals,
   expensesToCsv,
   filterOrders,
@@ -115,16 +116,27 @@ test('active orders stay open until both delivered and paid', () => {
   });
 });
 
+test('done orders report collected totals, not money still due', () => {
+  const orders = [
+    order({ orderId: 'a', grams: 200, amount: 180, delivered: true, paymentConfirmed: true }),
+    order({ orderId: 'b', grams: 200, amount: 180, delivered: true, paymentConfirmed: true }),
+    order({ orderId: 'c', grams: 200, amount: 180, delivered: true, paymentConfirmed: true }),
+    order({ orderId: 'open', grams: 300, amount: 260 }),
+  ];
+  const done = filterOrders(orders, { view: 'completed' });
+  assert.deepEqual(doneStats(done), { done: 3, deliveredGrams: 600, collected: 540 });
+});
+
 test('paneer totals follow the orders currently in view', () => {
   const orders = [
-    order({ orderId: 'm1', grams: 500, amount: 420, paneerType: 'Malai Paneer' }),
+    order({ orderId: 'm1', grams: 500, amount: 420, paneerType: 'Malai Paneer', delivered: true }),
     order({ orderId: 'm2', grams: 250, amount: 220, paneerType: 'malai paneer' }),
-    order({ orderId: 'l1', grams: 200, amount: 190, paneerType: 'Low Fat Paneer' }),
-    order({ orderId: 'other', grams: 1000, amount: 800, paneerType: 'Other' }),
+    order({ orderId: 'l1', grams: 200, amount: 190, paneerType: 'Low Fat Paneer', delivered: true }),
+    order({ orderId: 'other', grams: 1000, amount: 800, paneerType: 'Other', delivered: true }),
   ];
   assert.deepEqual(paneerTotals(orders), [
-    { type: 'Malai Paneer', orders: 2, grams: 750, amount: 640 },
-    { type: 'Low Fat Paneer', orders: 1, grams: 200, amount: 190 },
+    { type: 'Malai Paneer', orders: 2, grams: 750, deliveredGrams: 500, pendingGrams: 250, amount: 640 },
+    { type: 'Low Fat Paneer', orders: 1, grams: 200, deliveredGrams: 200, pendingGrams: 0, amount: 190 },
   ]);
   const elysian = filterOrders(orders, { societyKey: 'sparkle', view: 'all' });
   assert.deepEqual(paneerTotals(elysian).map((row) => row.grams), [0, 0]);
