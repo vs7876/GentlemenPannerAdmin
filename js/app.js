@@ -1,0 +1,832 @@
+import { CONFIG } from './config.js';
+import { postAdmin, isScriptUrl } from './api.js';
+import {
+  escapeHtml,
+  formatDate,
+  formatGrams,
+  formatInr,
+  formatMobile,
+  formatMonth,
+  formatTime,
+  parseAmount,
+  todayIso,
+} from './format.js';
+import {
+  activeStats,
+  expensesToCsv,
+  filterOrders,
+  ordersToCsv,
+  presetMatching,
+  rangeForPreset,
+  sortExpenses,
+  sortForView,
+  summarize,
+  normalizeExpense,
+  normalizeOrder,
+} from './report.js';
+
+const URL_KEY = 'gentlemen-paneer-admin-url';
+const PIN_KEY = 'gentlemen-paneer-admin-pin';
+const SHORT = {
+  elysian: 'Elysian',
+  nottinghill: 'Notting Hill',
+  sparkle: 'Sparkle',
+};
+
+const state = {
+  forceSetup: false,
+  savedUrl: '',
+  pin: sessionGet(PIN_KEY),
+  unlocked: false,
+  loading: false,
+  refreshing: false,
+  tab: 'orders',
+  society: 'all',
+  view: 'active',
+  query: '',
+  preset: 'month',
+  today: todayIso(),
+  from: '',
+  to: '',
+  societies: [],
+  orders: [],
+  expenses: [],
+  loadedAt: null,
+  busyKey: '',
+  savingExpense: false,
+  pendingDelete: '',
+};
+
+const month = rangeForPreset('month', state.today);
+state.from = month.from;
+state.to = month.to;
+
+const app = document.querySelector('#app');
+app.addEventListener('click', onClick);
+app.addEventListener('submit', onSubmit);
+app.addEventListener('input', onInput);
+boot();
+
+function boot() {
+  if (currentUrl() && state.pin.trim().length >= 4) {
+    render();
+    unlock();
+    return;
+  }
+  render();
+}
+
+function render() {
+  state.today = todayIso();
+  if (!currentUrl()) {
+    app.innerHTML = setupTemplate();
+    return;
+  }
+  if (!state.unlocked) {
+    app.innerHTML = pinTemplate();
+    return;
+  }
+  app.innerHTML = mainTemplate();
+  renderControls();
+  renderResults();
+}
+
+function renderControls() {
+  const el = document.querySelector('#controls');
+  if (!el) return;
+  if (state.tab === 'orders') el.innerHTML = orderControls();
+  if (state.tab === 'expenses') {
+    el.innerHTML = expenseControls();
+    fillPayers();
+  }
+  if (state.tab === 'reports') el.innerHTML = reportControls();
+}
+
+function renderResults() {
+  const warnings = document.querySelector('#warnings');
+  if (warnings) warnings.innerHTML = warningsHtml();
+  const results = document.querySelector('#results');
+  if (!results) return;
+  if (state.tab === 'orders') results.innerHTML = orderResults();
+  if (state.tab === 'expenses') results.innerHTML = expenseResults();
+  if (state.tab === 'reports') results.innerHTML = reportResults();
+}
+
+function onClick(event) {
+  const button = event.target.closest('[data-action]');
+  if (!button || button.disabled || !app.contains(button)) return;
+  const action = button.dataset.action;
+  if (action === 'change-url') {
+    storageRemove(URL_KEY);
+    state.savedUrl = '';
+    state.forceSetup = true;
+    state.unlocked = false;
+    state.pin = '';
+    sessionRemove(PIN_KEY);
+    render();
+    return;
+  }
+  if (action === 'lock') {
+    state.unlocked = false;
+    state.pin = '';
+    state.orders = [];
+    state.expenses = [];
+    state.pendingDelete = '';
+    sessionRemove(PIN_KEY);
+    render();
+    return;
+  }
+  if (action === 'tab' && button.dataset.tab !== state.tab) {
+    state.tab = button.dataset.tab;
+    state.pendingDelete = '';
+    render();
+    return;
+  }
+  if (action === 'refresh') {
+    refresh();
+    return;
+  }
+  if (action === 'society') {
+    state.society = button.dataset.value;
+    renderControls();
+    renderResults();
+    return;
+  }
+  if (action === 'view') {
+    state.view = button.dataset.value;
+    renderControls();
+    renderResults();
+    return;
+  }
+  if (action === 'preset') {
+    const range = rangeForPreset(button.dataset.value, state.today);
+    if (!range) return;
+    state.preset = button.dataset.value;
+    state.from = range.from;
+    state.to = range.to;
+    const from = document.querySelector('#from');
+    const to = document.querySelector('#to');
+    if (from) from.value = state.from;
+    if (to) to.value = state.to;
+    paintChips('[data-action="preset"]', state.preset);
+    renderResults();
+    return;
+  }
+  if (action === 'toggle-delivered') {
+    toggleOrder(button, 'delivered');
+    return;
+  }
+  if (action === 'toggle-paid') {
+    toggleOrder(button, 'paymentConfirmed');
+    return;
+  }
+  if (action === 'ask-delete') {
+    state.pendingDelete = button.dataset.id;
+    renderResults();
+    return;
+  }
+  if (action === 'cancel-delete') {
+    state.pendingDelete = '';
+    renderResults();
+    return;
+  }
+  if (action === 'confirm-delete') {
+    removeExpense(button.dataset.id);
+    return;
+  }
+  if (action === 'download-orders' || action === 'download-expenses') downloadReport(action);
+}
+
+function onSubmit(event) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  event.preventDefault();
+  if (form.id === 'setup-form') saveSetup(form);
+  if (form.id === 'pin-form') savePin(form);
+  if (form.id === 'expense-form') saveExpense(form);
+}
+
+function onInput(event) {
+  const target = event.target;
+  if (target.id === 'search') {
+    state.query = target.value;
+    renderResults();
+    return;
+  }
+  if (target.id === 'from' || target.id === 'to') {
+    const from = document.querySelector('#from');
+    const to = document.querySelector('#to');
+    state.from = from ? from.value : '';
+    state.to = to ? to.value : '';
+    state.preset = presetMatching(state.from, state.to, state.today);
+    paintChips('[data-action="preset"]', state.preset);
+    renderResults();
+  }
+}
+
+function saveSetup(form) {
+  const url = form.elements.url.value.trim();
+  if (!isScriptUrl(url)) {
+    showFormError('Paste the web app URL that ends in /exec.');
+    return;
+  }
+  state.savedUrl = url;
+  storageSet(URL_KEY, url);
+  state.forceSetup = false;
+  render();
+}
+
+function savePin(form) {
+  const pin = form.elements.pin.value.trim();
+  if (pin.length < 4) {
+    showFormError('Enter the PIN from the Settings tab.');
+    return;
+  }
+  state.pin = pin;
+  unlock();
+}
+
+async function unlock() {
+  if (state.loading) return;
+  state.loading = true;
+  const button = document.querySelector('#pin-submit');
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Opening…';
+  }
+  try {
+    await loadData();
+    state.unlocked = true;
+    sessionSet(PIN_KEY, state.pin);
+  } catch (error) {
+    state.unlocked = false;
+    sessionRemove(PIN_KEY);
+    showFormError(error.message);
+  } finally {
+    state.loading = false;
+    if (state.unlocked) render();
+    else if (button) {
+      button.disabled = false;
+      button.textContent = 'Open';
+    }
+  }
+}
+
+async function refresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  const button = document.querySelector('#refresh');
+  if (button) button.textContent = 'Refreshing…';
+  try {
+    await loadData();
+    if (state.tab === 'reports') {
+      syncPresetRange();
+      const from = document.querySelector('#from');
+      const to = document.querySelector('#to');
+      if (from) from.value = state.from;
+      if (to) to.value = state.to;
+      paintChips('[data-action="preset"]', state.preset);
+    }
+    if (state.tab === 'expenses') fillPayers();
+    renderResults();
+    toast('');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    state.refreshing = false;
+    const again = document.querySelector('#refresh');
+    if (again) again.textContent = 'Refresh';
+  }
+}
+
+async function loadData() {
+  const data = await postAdmin(currentUrl(), { action: 'load', pin: state.pin });
+  state.societies = Array.isArray(data.societies) ? data.societies : [];
+  state.orders = (data.orders || []).map(normalizeOrder);
+  state.expenses = (data.expenses || []).map(normalizeExpense);
+  state.loadedAt = new Date();
+  state.today = todayIso();
+  if (state.society !== 'all' && !state.societies.some((society) => society.key === state.society)) {
+    state.society = 'all';
+  }
+}
+
+async function toggleOrder(button, field) {
+  const societyKey = button.dataset.society;
+  const orderId = button.dataset.order;
+  const order = state.orders.find((item) => item.societyKey === societyKey && item.orderId === orderId);
+  const busyKey = `${societyKey}:${orderId}`;
+  if (!order || state.busyKey) return;
+  const delivered = field === 'delivered' ? !order.delivered : order.delivered;
+  const paymentConfirmed = field === 'paymentConfirmed' ? !order.paymentConfirmed : order.paymentConfirmed;
+  state.busyKey = busyKey;
+  renderResults();
+  try {
+    const result = await postAdmin(currentUrl(), {
+      action: 'updateOrder',
+      pin: state.pin,
+      societyKey,
+      orderId,
+      delivered,
+      paymentConfirmed,
+    });
+    order.delivered = result.delivered === true;
+    order.paymentConfirmed = result.paymentConfirmed === true;
+    order.statusUpdatedAt = result.statusUpdatedAt || order.statusUpdatedAt;
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    state.busyKey = '';
+    renderResults();
+  }
+}
+
+async function saveExpense(form) {
+  if (state.savingExpense) return;
+  const date = fieldValue(form, 'date');
+  const item = fieldValue(form, 'item').trim();
+  const paidBy = fieldValue(form, 'paidBy').trim();
+  const note = fieldValue(form, 'note').trim();
+  const amount = parseAmount(fieldValue(form, 'amount'));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    showFormError('Choose the date of this expense.');
+    return;
+  }
+  if (item.length < 2) {
+    showFormError('Enter the item.');
+    return;
+  }
+  if (paidBy.length < 2) {
+    showFormError('Enter who paid.');
+    return;
+  }
+  if (amount == null) {
+    showFormError('Enter an amount up to ₹1,00,00,000.');
+    return;
+  }
+  showFormError('');
+  state.savingExpense = true;
+  const button = document.querySelector('#expense-submit');
+  if (button) button.disabled = true;
+  try {
+    const result = await postAdmin(currentUrl(), {
+      action: 'addExpense',
+      pin: state.pin,
+      date,
+      item,
+      amount,
+      paidBy,
+      note,
+    });
+    state.expenses.push(normalizeExpense(result.expense));
+    setField(form, 'item', '');
+    setField(form, 'amount', '');
+    setField(form, 'note', '');
+    form.querySelector('[name="item"]').focus();
+    fillPayers();
+    renderResults();
+  } catch (error) {
+    showFormError(error.message);
+  } finally {
+    state.savingExpense = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function removeExpense(id) {
+  const rowButton = document.querySelector(`[data-action="confirm-delete"][data-id="${CSS.escape(id)}"]`);
+  if (rowButton) rowButton.disabled = true;
+  try {
+    await postAdmin(currentUrl(), { action: 'deleteExpense', pin: state.pin, id });
+    state.expenses = state.expenses.filter((expense) => expense.id !== id);
+    state.pendingDelete = '';
+    fillPayers();
+    renderResults();
+  } catch (error) {
+    toast(error.message);
+    if (rowButton) rowButton.disabled = false;
+  }
+}
+
+function downloadReport(action) {
+  const report = summarize(state.orders, state.expenses, state.from, state.to);
+  if (!report) {
+    toast('Choose an end date on or after the start date.');
+    return;
+  }
+  if (action === 'download-orders') {
+    download(`paneer-orders-${report.from}-to-${report.to}.csv`, ordersToCsv(report.orders));
+    return;
+  }
+  download(`paneer-expenses-${report.from}-to-${report.to}.csv`, expensesToCsv(report.expenses));
+}
+
+function download(filename, csv) {
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function setupTemplate() {
+  return `
+    <section class="shell narrow">
+      <p class="eyebrow">Admin</p>
+      <h1>Gentlemen Paneer</h1>
+      <p class="lead">Paste the Google web app link for the admin sheet. Orders, payments, and expenses then stay in sync on your phone and laptop.</p>
+      <form id="setup-form" class="stack">
+        <label>Web app URL
+          <input name="url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" required>
+        </label>
+        <p id="form-error" class="error" hidden></p>
+        <button type="submit">Save link</button>
+      </form>
+      <details>
+        <summary>How to create the admin sheet</summary>
+        <ol>
+          <li>Create a new Google Sheet named Gentlemen Paneer Admin. Use the same Google account that owns the three order sheets.</li>
+          <li>Choose Extensions, then Apps Script. Replace the sample with <code>google-apps-script/Code.gs</code> from this project and save.</li>
+          <li>Choose the <code>setup</code> function and press Run. Allow access to your spreadsheets.</li>
+          <li>On the Societies tab, paste each order sheet link, or the long ID between <code>/d/</code> and <code>/edit</code>.</li>
+          <li>On the Settings tab, replace CHANGE-ME with a private PIN of at least 4 characters.</li>
+          <li>Choose Deploy, then New deployment, then Web app. Execute as Me, and let anyone open it. Copy the URL that ends in <code>/exec</code>.</li>
+        </ol>
+      </details>
+    </section>
+  `;
+}
+
+function pinTemplate() {
+  return `
+    <section class="shell narrow">
+      <p class="eyebrow">Admin</p>
+      <h1>Gentlemen Paneer</h1>
+      <p class="lead">Enter the PIN from the Settings tab of the admin sheet.</p>
+      <form id="pin-form" class="stack">
+        <label>PIN
+          <input name="pin" type="password" autocomplete="current-password" minlength="4" required>
+        </label>
+        <p id="form-error" class="error" hidden></p>
+        <button type="submit" id="pin-submit">Open</button>
+      </form>
+      <button type="button" class="text" data-action="change-url">Change sheet link</button>
+    </section>
+  `;
+}
+
+function mainTemplate() {
+  return `
+    <div class="shell has-nav">
+      <div class="top">
+        <div class="brand-row">
+          <div class="brand">
+            <p class="eyebrow">Admin</p>
+            <h1>Gentlemen Paneer</h1>
+          </div>
+          <div class="top-actions">
+            <button type="button" class="text" data-action="refresh" id="refresh">Refresh</button>
+            <button type="button" class="text" data-action="lock">Lock</button>
+          </div>
+        </div>
+        <nav class="tabs" aria-label="Sections">
+          ${tabButton('orders', 'Orders')}
+          ${tabButton('expenses', 'Expenses')}
+          ${tabButton('reports', 'Reports')}
+        </nav>
+      </div>
+      <div id="warnings"></div>
+      <div id="controls"></div>
+      <div id="results"></div>
+    </div>
+  `;
+}
+
+function tabButton(tab, label) {
+  return `<button type="button" data-action="tab" data-tab="${tab}" class="${state.tab === tab ? 'is-on' : ''}">${label}</button>`;
+}
+
+function orderControls() {
+  return `
+    <div class="chips">${chip('society', 'all', 'All', state.society === 'all')}${state.societies.map((society) => chip('society', society.key, shortName(society), state.society === society.key)).join('')}</div>
+    <div class="chips">
+      ${chip('view', 'active', 'Active', state.view === 'active')}
+      ${chip('view', 'done', 'Done', state.view === 'done')}
+      ${chip('view', 'all', 'All orders', state.view === 'all')}
+    </div>
+    <label class="search">Search
+      <input id="search" type="search" value="${escapeHtml(state.query)}" placeholder="Name, flat, mobile, order" autocomplete="off">
+    </label>
+  `;
+}
+
+function expenseControls() {
+  return `
+    <form id="expense-form" class="expense-form card">
+      <label>Date <input name="date" type="date" required value="${state.today}"></label>
+      <label>Item <input name="item" required maxlength="80" placeholder="Milk, packets, transport" autocomplete="off"></label>
+      <label>Amount <input name="amount" inputmode="decimal" required placeholder="0" autocomplete="off"></label>
+      <label>Who paid <input name="paidBy" list="payers" required maxlength="40" placeholder="Name" autocomplete="off"></label>
+      <label>Note <input name="note" maxlength="200" placeholder="Optional" autocomplete="off"></label>
+      <button type="submit" id="expense-submit">Add expense</button>
+    </form>
+    <datalist id="payers"></datalist>
+    <p id="form-error" class="error" hidden></p>
+  `;
+}
+
+function reportControls() {
+  syncPresetRange();
+  return `
+    <div class="chips">
+      ${chip('preset', 'today', 'Today', state.preset === 'today')}
+      ${chip('preset', 'month', 'This month', state.preset === 'month')}
+      ${chip('preset', 'lastMonth', 'Last month', state.preset === 'lastMonth')}
+      ${chip('preset', 'days7', 'Last 7 days', state.preset === 'days7')}
+    </div>
+    <div class="dates">
+      <label>From <input id="from" type="date" value="${state.from}"></label>
+      <label>To <input id="to" type="date" value="${state.to}"></label>
+    </div>
+    <div class="downloads">
+      <button type="button" class="text" data-action="download-orders">Download orders</button>
+      <button type="button" class="text" data-action="download-expenses">Download expenses</button>
+    </div>
+  `;
+}
+
+function orderResults() {
+  const view = state.view === 'done' ? 'completed' : state.view;
+  const stats = activeStats(filterOrders(state.orders, {
+    societyKey: state.society,
+    view: 'all',
+    query: state.query,
+  }));
+  const shown = sortForView(filterOrders(state.orders, {
+    societyKey: state.society,
+    view,
+    query: state.query,
+  }));
+  const visible = shown.slice(0, 200);
+  const more = shown.length > visible.length
+    ? `<p class="muted">Showing 200 of ${shown.length}. Search to narrow the list.</p>`
+    : '';
+  return `
+    <section class="stats">
+      <article><span>Active</span><strong>${stats.active}</strong></article>
+      <article><span>To deliver</span><strong>${stats.toDeliver}</strong></article>
+      <article><span>To collect</span><strong>${escapeHtml(formatInr(stats.toCollect))}</strong></article>
+    </section>
+    <p class="muted">Tap Delivered or Paid. Tap again if you marked it by mistake. ${escapeHtml(refreshedLine())}</p>
+    ${visible.length ? `<div class="cards">${visible.map(orderCard).join('')}</div>${more}` : `<p class="empty">${escapeHtml(emptyOrders())}</p>`}
+  `;
+}
+
+function expenseResults() {
+  const expenses = sortExpenses(state.expenses);
+  if (!expenses.length) return '<h2>Recorded</h2><p class="empty">No expenses yet.</p>';
+  return `<h2>Recorded</h2><ul class="expenses">${expenses.map(expenseItem).join('')}</ul>`;
+}
+
+function reportResults() {
+  const report = summarize(state.orders, state.expenses, state.from, state.to);
+  if (!report) return '<p class="empty">Choose an end date on or after the start date.</p>';
+  const series = report.series.filter((row) => row.income || row.spend || row.toCollect);
+  return `
+    <p class="muted">${escapeHtml(formatDate(report.from))} to ${escapeHtml(formatDate(report.to))}. Collected is orders you marked paid, counted on the delivery date.</p>
+    <section class="stats">
+      <article><span>Collected</span><strong>${escapeHtml(formatInr(report.income))}</strong><small>${report.incomeCount} orders</small></article>
+      <article><span>Spent</span><strong>${escapeHtml(formatInr(report.spend))}</strong><small>${report.spendCount} expenses</small></article>
+      <article><span>Left</span><strong class="${report.balance < 0 ? 'neg' : ''}">${escapeHtml(formatInr(report.balance))}</strong><small>Collected minus spent</small></article>
+    </section>
+    <article class="due">
+      <span>Still to collect in this range</span>
+      <strong>${escapeHtml(formatInr(report.toCollect))}</strong>
+      <small>${report.toCollectCount} orders not marked paid</small>
+    </article>
+    <div class="split">
+      <section>
+        <h2>Collected by society</h2>
+        ${moneyList(report.bySociety.map((row) => [row.name, row.income, `${row.count} orders`]))}
+      </section>
+      <section>
+        <h2>Spent by person</h2>
+        ${moneyList(report.byPayer.map((row) => [row.name, row.spend, `${row.count} expenses`]))}
+      </section>
+    </div>
+    <section>
+      <h2>${report.grain === 'month' ? 'By month' : 'By date'}</h2>
+      ${series.length ? `<ul class="rows">${series.map((row) => seriesItem(row, report.grain)).join('')}</ul>` : '<p class="empty">Nothing recorded in this range.</p>'}
+    </section>
+  `;
+}
+
+function orderCard(order) {
+  const busy = state.busyKey === `${order.societyKey}:${order.orderId}`;
+  const overdue = !order.delivered && order.deliveryDate && order.deliveryDate < state.today;
+  const mobile = /^[6-9]\d{9}$/.test(order.mobile)
+    ? `<a href="tel:+91${order.mobile}">${escapeHtml(formatMobile(order.mobile))}</a>`
+    : escapeHtml(order.mobile);
+  return `
+    <article class="card${busy ? ' is-busy' : ''}">
+      <div class="card-top">
+        <span class="pill">${escapeHtml(shortName({ key: order.societyKey, name: order.societyName }))}</span>
+        ${overdue ? '<span class="pill warn">Overdue</span>' : ''}
+        <span class="when">${escapeHtml(whenLabel(order))}</span>
+      </div>
+      <h2>${escapeHtml(order.name || 'No name')}</h2>
+      <p class="meta">Flat ${escapeHtml(order.flat || '-')} · ${mobile}</p>
+      <p class="meta">${escapeHtml(order.paneerType)} · ${escapeHtml(formatGrams(order.grams))}</p>
+      <p class="amount">${escapeHtml(formatInr(order.amount))}</p>
+      ${order.residentPaid ? '<p class="resident">Resident says paid</p>' : ''}
+      <div class="actions">
+        <button type="button" class="choice${order.delivered ? ' is-on' : ''}" data-action="toggle-delivered" data-society="${escapeHtml(order.societyKey)}" data-order="${escapeHtml(order.orderId)}" aria-pressed="${order.delivered ? 'true' : 'false'}" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : (order.delivered ? 'Delivered' : 'Deliver')}</button>
+        <button type="button" class="choice paid${order.paymentConfirmed ? ' is-on' : ''}" data-action="toggle-paid" data-society="${escapeHtml(order.societyKey)}" data-order="${escapeHtml(order.orderId)}" aria-pressed="${order.paymentConfirmed ? 'true' : 'false'}" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : (order.paymentConfirmed ? 'Paid' : 'Mark paid')}</button>
+      </div>
+      <details>
+        <summary>Details</summary>
+        <p>Order ${escapeHtml(order.orderId)}</p>
+        ${order.upiId ? `<p>UPI ${escapeHtml(order.upiId)}</p>` : ''}
+        ${order.submittedAt ? `<p>Submitted ${escapeHtml(order.submittedAt)}</p>` : ''}
+        ${order.statusUpdatedAt ? `<p>Updated ${escapeHtml(order.statusUpdatedAt)}</p>` : ''}
+      </details>
+    </article>
+  `;
+}
+
+function expenseItem(expense) {
+  const pending = state.pendingDelete === expense.id;
+  const note = expense.note ? ` · ${escapeHtml(expense.note)}` : '';
+  return `
+    <li class="expense">
+      <div>
+        <strong>${escapeHtml(expense.item)}</strong>
+        <p class="meta">${escapeHtml(formatDate(expense.date))} · ${escapeHtml(expense.paidBy)}${note}</p>
+      </div>
+      <strong class="num">${escapeHtml(formatInr(expense.amount))}</strong>
+      ${pending
+        ? `<div class="confirm"><span>Delete this expense?</span><button type="button" data-action="confirm-delete" data-id="${escapeHtml(expense.id)}">Delete</button><button type="button" class="text" data-action="cancel-delete">Keep</button></div>`
+        : `<button type="button" class="text" data-action="ask-delete" data-id="${escapeHtml(expense.id)}">Delete</button>`}
+    </li>
+  `;
+}
+
+function seriesItem(row, grain) {
+  const label = grain === 'month' ? formatMonth(row.key) : formatDate(row.key);
+  return `
+    <li class="series">
+      <span class="label">${escapeHtml(label)}</span>
+      <span><small>In</small>${escapeHtml(formatInr(row.income))}</span>
+      <span><small>Out</small>${escapeHtml(formatInr(row.spend))}</span>
+      <span><small>Due</small>${escapeHtml(formatInr(row.toCollect))}</span>
+    </li>
+  `;
+}
+
+function moneyList(rows) {
+  if (!rows.length) return '<p class="empty">Nothing in this range.</p>';
+  return `<ul class="rows">${rows.map(([label, amount, hint]) => `
+    <li>
+      <span>${escapeHtml(label)}<small>${escapeHtml(hint)}</small></span>
+      <strong>${escapeHtml(formatInr(amount))}</strong>
+    </li>
+  `).join('')}</ul>`;
+}
+
+function warningsHtml() {
+  const notes = state.societies.map((society) => society.warning).filter(Boolean);
+  if (!notes.length) return '';
+  return `<div class="note">${notes.map((note) => `<p>${escapeHtml(note)}</p>`).join('')}</div>`;
+}
+
+function chip(action, value, label, on) {
+  return `<button type="button" class="chip${on ? ' is-on' : ''}" data-action="${action}" data-value="${escapeHtml(value)}" aria-pressed="${on ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+}
+
+function shortName(society) {
+  return SHORT[society.key] || society.name || society.key;
+}
+
+function whenLabel(order) {
+  const date = formatDate(order.deliveryDate) || 'No delivery date';
+  const time = formatTime(order.deliveryTime);
+  return time ? `${date} · ${time}` : date;
+}
+
+function emptyOrders() {
+  if (state.query.trim()) return 'Nothing matches that search.';
+  if (state.view === 'done') return 'No delivered and paid orders yet.';
+  if (state.view === 'all') return 'No orders yet. Refresh after a resident places one.';
+  return 'No active orders. Orders you have marked both delivered and paid are under Done.';
+}
+
+function refreshedLine() {
+  if (!state.loadedAt) return 'Refresh to see new orders.';
+  const time = state.loadedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return `Updated ${time}. Refresh to see new orders.`;
+}
+
+function fillPayers() {
+  const list = document.querySelector('#payers');
+  if (!list) return;
+  const names = [...new Set(state.expenses.map((expense) => expense.paidBy).filter(Boolean))];
+  list.innerHTML = names.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+}
+
+function syncPresetRange() {
+  state.today = todayIso();
+  if (state.preset === 'custom') return;
+  const range = rangeForPreset(state.preset, state.today);
+  if (!range) return;
+  state.from = range.from;
+  state.to = range.to;
+}
+
+function paintChips(selector, value) {
+  document.querySelectorAll(selector).forEach((button) => {
+    const on = button.dataset.value === value;
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function fieldValue(form, name) {
+  const field = form.querySelector(`[name="${name}"]`);
+  return field ? String(field.value ?? '') : '';
+}
+
+function setField(form, name, value) {
+  const field = form.querySelector(`[name="${name}"]`);
+  if (field) field.value = value;
+}
+
+function showFormError(message) {
+  const el = document.querySelector('#form-error');
+  if (!el) return;
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+
+function toast(message) {
+  const el = document.querySelector('#toast');
+  if (!el) return;
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+
+function currentUrl() {
+  if (state.forceSetup) return '';
+  return state.savedUrl || storageGet(URL_KEY) || CONFIG.appsScriptUrl || '';
+}
+
+function storageGet(key) {
+  try {
+    return localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* The link still works for this visit if storage is blocked. */
+  }
+}
+
+function storageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* Ignore blocked storage. */
+  }
+}
+
+function sessionGet(key) {
+  try {
+    return sessionStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function sessionSet(key, value) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    /* The PIN still works until this page is closed. */
+  }
+}
+
+function sessionRemove(key) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    /* Ignore blocked storage. */
+  }
+}
