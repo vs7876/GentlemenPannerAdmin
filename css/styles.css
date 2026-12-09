@@ -179,6 +179,21 @@ button.text {
 
 .chip.is-on { background: var(--ink); border-color: var(--ink); color: white; }
 
+.chip.society-elysian,
+.pill.society-elysian { background: #d7f3e4; color: #0d5c38; }
+.chip.society-nottinghill,
+.pill.society-nottinghill { background: #f8d7e6; color: #8a2456; }
+.chip.society-sparkle,
+.pill.society-sparkle { background: #ffe7b8; color: #7a4e06; }
+
+.chip.society-elysian { border-color: #8fceb0; }
+.chip.society-nottinghill { border-color: #e7a3bf; }
+.chip.society-sparkle { border-color: #e6c56a; }
+
+.chip.society-elysian.is-on { background: #157a4b; border-color: #157a4b; color: white; }
+.chip.society-nottinghill.is-on { background: #a1265a; border-color: #a1265a; color: white; }
+.chip.society-sparkle.is-on { background: #8a5608; border-color: #8a5608; color: white; }
+
 .search { margin-bottom: 8px; }
 
 .note {
