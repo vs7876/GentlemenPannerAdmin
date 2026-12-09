@@ -34,6 +34,7 @@ const SHORT = {
   nottinghill: 'Notting Hill',
   sparkle: 'Sparkle',
 };
+const SOCIETY_TONES = new Set(Object.keys(SHORT));
 
 const state = {
   forceSetup: false,
@@ -669,7 +670,7 @@ function orderCard(order) {
   return `
     <article class="card${busy ? ' is-busy' : ''}">
       <div class="card-top">
-        <span class="pill">${escapeHtml(shortName({ key: order.societyKey, name: order.societyName }))}</span>
+        <span class="pill${societyTone(order.societyKey)}">${escapeHtml(shortName({ key: order.societyKey, name: order.societyName }))}</span>
         ${overdue ? '<span class="pill warn">Overdue</span>' : ''}
         <span class="when">${escapeHtml(whenLabel(order))}</span>
       </div>
@@ -739,7 +740,12 @@ function warningsHtml() {
 }
 
 function chip(action, value, label, on) {
-  return `<button type="button" class="chip${on ? ' is-on' : ''}" data-action="${action}" data-value="${escapeHtml(value)}" aria-pressed="${on ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+  const tone = action === 'society' ? societyTone(value) : '';
+  return `<button type="button" class="chip${tone}${on ? ' is-on' : ''}" data-action="${action}" data-value="${escapeHtml(value)}" aria-pressed="${on ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+}
+
+function societyTone(key) {
+  return SOCIETY_TONES.has(key) ? ` society-${key}` : '';
 }
 
 function shortName(society) {
