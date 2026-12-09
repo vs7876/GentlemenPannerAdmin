@@ -73,10 +73,13 @@ app.addEventListener('input', onInput);
 boot();
 
 function boot() {
-  if (currentUrl() && state.pin.trim().length >= 4) {
-    render();
+  if (currentUrl() && pinAccepted(state.pin)) {
     unlock();
     return;
+  }
+  if (state.pin) {
+    state.pin = '';
+    sessionRemove(PIN_KEY);
   }
   render();
 }
@@ -112,6 +115,11 @@ function renderResults() {
   if (warnings) warnings.innerHTML = warningsHtml();
   const results = document.querySelector('#results');
   if (!results) return;
+  if (state.loading && !state.loadedAt) {
+    results.innerHTML = loadingHtml();
+    paintLoadProgress(loadStartedAt ? loadFraction() : 0.08);
+    return;
+  }
   if (state.tab === 'orders') results.innerHTML = orderResults();
   if (state.tab === 'expenses') results.innerHTML = expenseResults();
   if (state.tab === 'reports') results.innerHTML = reportResults();
@@ -123,6 +131,7 @@ function onClick(event) {
   const action = button.dataset.action;
   if (action === 'change-url') {
     stopAutoRefresh();
+    stopLoadProgress();
     storageRemove(URL_KEY);
     state.savedUrl = '';
     state.forceSetup = true;
@@ -134,10 +143,12 @@ function onClick(event) {
   }
   if (action === 'lock') {
     stopAutoRefresh();
+    stopLoadProgress();
     state.unlocked = false;
     state.pin = '';
     state.orders = [];
     state.expenses = [];
+    state.loadedAt = null;
     state.pendingDelete = '';
     sessionRemove(PIN_KEY);
     render();
@@ -245,8 +256,12 @@ function saveSetup(form) {
 
 function savePin(form) {
   const pin = form.elements.pin.value.trim();
-  if (pin.length < 4) {
-    showFormError('Enter the PIN from the Settings tab.');
+  if (!configuredPin()) {
+    showFormError('Set the PIN in js/config.js, then reload this page.');
+    return;
+  }
+  if (!pinAccepted(pin)) {
+    showFormError('That PIN is not correct.');
     return;
   }
   state.pin = pin;
@@ -255,29 +270,100 @@ function savePin(form) {
 
 async function unlock() {
   if (state.loading) return;
-  state.loading = true;
-  const button = document.querySelector('#pin-submit');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Opening…';
-  }
-  try {
-    await loadData();
-    state.unlocked = true;
-    sessionSet(PIN_KEY, state.pin);
-    startAutoRefresh();
-  } catch (error) {
+  if (!pinAccepted(state.pin)) {
     state.unlocked = false;
     sessionRemove(PIN_KEY);
-    showFormError(error.message);
+    showFormError(configuredPin() ? 'That PIN is not correct.' : 'Set the PIN in js/config.js, then reload this page.');
+    return;
+  }
+  state.unlocked = true;
+  state.loading = true;
+  state.loadedAt = null;
+  sessionSet(PIN_KEY, state.pin);
+  startAutoRefresh();
+  render();
+  beginLoadProgress();
+  let loaded = false;
+  try {
+    await loadData();
+    loaded = true;
+  } catch (error) {
+    toast(error.message);
   } finally {
     state.loading = false;
-    if (state.unlocked) render();
-    else if (button) {
-      button.disabled = false;
-      button.textContent = 'Open';
-    }
+    if (loaded) await completeLoadProgress();
+    else stopLoadProgress();
+    if (state.unlocked) renderResults();
   }
+}
+
+let loadFrame = 0;
+let loadStartedAt = 0;
+
+function loadingHtml() {
+  return `
+    <section class="load" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8" aria-label="Fetching orders">
+      <p>Fetching orders</p>
+      <div class="track"><span id="load-bar"></span></div>
+      <p class="load-meta"><strong id="load-percent">8%</strong> from the three societies</p>
+      <div class="load-pills">
+        <span class="pill society-elysian">Elysian</span>
+        <span class="pill society-nottinghill">Notting Hill</span>
+        <span class="pill society-sparkle">Sparkle</span>
+      </div>
+    </section>
+  `;
+}
+
+function beginLoadProgress() {
+  loadStartedAt = performance.now();
+  stopLoadProgress();
+  const tick = () => {
+    paintLoadProgress(loadFraction());
+    loadFrame = window.requestAnimationFrame(tick);
+  };
+  paintLoadProgress(0.08);
+  loadFrame = window.requestAnimationFrame(tick);
+}
+
+function loadFraction() {
+  const seconds = (performance.now() - loadStartedAt) / 1000;
+  return Math.max(0.08, Math.min(0.92, 1 - Math.exp(-seconds / 5)));
+}
+
+function paintLoadProgress(fraction) {
+  const value = Math.round(fraction * 100);
+  const bar = document.querySelector('#load-bar');
+  const percent = document.querySelector('#load-percent');
+  const region = document.querySelector('.load');
+  if (bar) bar.style.width = `${value}%`;
+  if (percent) percent.textContent = `${value}%`;
+  if (region) region.setAttribute('aria-valuenow', String(value));
+}
+
+function stopLoadProgress() {
+  window.cancelAnimationFrame(loadFrame);
+  loadFrame = 0;
+}
+
+function completeLoadProgress() {
+  stopLoadProgress();
+  if (!document.querySelector('#load-bar')) return Promise.resolve();
+  paintLoadProgress(1);
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 420);
+  });
+}
+
+function configuredPin() {
+  const pin = String(CONFIG.pin || '').trim();
+  if (pin.length < 4 || pin === 'CHANGE-ME') return '';
+  return pin;
+}
+
+function pinAccepted(pin) {
+  const expected = configuredPin();
+  return Boolean(expected) && String(pin || '').trim() === expected;
 }
 
 async function refresh(options = {}) {
@@ -327,6 +413,7 @@ function refreshWhenVisible() {
 
 async function loadData() {
   const data = await postAdmin(currentUrl(), { action: 'load', pin: state.pin });
+  if (!state.unlocked) return;
   state.societies = Array.isArray(data.societies) ? data.societies : [];
   state.orders = (data.orders || []).map(normalizeOrder);
   state.expenses = (data.expenses || []).map(normalizeExpense);
@@ -492,7 +579,7 @@ function pinTemplate() {
     <section class="shell narrow">
       <p class="eyebrow">Admin</p>
       <h1>Gentlemen Paneer</h1>
-      <p class="lead">Enter the PIN from the Settings tab of the admin sheet.</p>
+      <p class="lead">Enter the admin PIN.</p>
       <form id="pin-form" class="stack">
         <label>PIN
           <input name="pin" type="password" autocomplete="current-password" minlength="4" required>

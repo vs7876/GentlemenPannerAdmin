@@ -30,7 +30,7 @@ The first time the page loads orders, it adds three columns on each order sheet:
 
 Opening that URL in a browser should show `{"ok":true,"service":"gentlemen-paneer-admin"}`. After you edit the script later, deploy a new version. The old URL keeps running the previous code until you do.
 
-Anyone who has both this URL and the PIN can change orders and expenses. Keep the link private. The PIN is checked by the script, not only by the page.
+Anyone who has both this URL and the PIN can change orders and expenses. Keep the link private. The script still checks the Settings PIN before it reads or changes anything.
 
 ## 3. Open the admin page
 
@@ -42,7 +42,9 @@ python3 -m http.server 8766
 
 Open http://127.0.0.1:8766/ . Paste the `/exec` URL, then enter the PIN.
 
-To put the same page on GitHub Pages, push this folder and deploy from the branch root, the same way as the resident order pages. You can also paste the URL into [`js/config.js`](js/config.js) before you publish, so the phone does not ask for the link again.
+Put that same PIN in [`js/config.js`](js/config.js) as `pin`. The page checks it immediately, so Open does not wait on Google. The script still checks the Settings tab, so the two PINs have to match. You can also paste the web app URL into `appsScriptUrl` in that file, so the phone does not ask for the link again.
+
+To put the same page on GitHub Pages, push this folder and deploy from the branch root, the same way as the resident order pages. The PIN in `config.js` is visible to anyone who can view the page source.
 
 Check the report maths with:
 
