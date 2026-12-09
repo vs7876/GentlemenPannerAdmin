@@ -13,6 +13,7 @@ import {
 } from './format.js';
 import {
   activeStats,
+  paneerTotals,
   expensesToCsv,
   filterOrders,
   ordersToCsv,
@@ -27,6 +28,7 @@ import {
 
 const URL_KEY = 'gentlemen-paneer-admin-url';
 const PIN_KEY = 'gentlemen-paneer-admin-pin';
+const REFRESH_MS = 5 * 60 * 1000;
 const SHORT = {
   elysian: 'Elysian',
   nottinghill: 'Notting Hill',
@@ -60,6 +62,8 @@ const state = {
 const month = rangeForPreset('month', state.today);
 state.from = month.from;
 state.to = month.to;
+
+let refreshTimer = 0;
 
 const app = document.querySelector('#app');
 app.addEventListener('click', onClick);
@@ -117,6 +121,7 @@ function onClick(event) {
   if (!button || button.disabled || !app.contains(button)) return;
   const action = button.dataset.action;
   if (action === 'change-url') {
+    stopAutoRefresh();
     storageRemove(URL_KEY);
     state.savedUrl = '';
     state.forceSetup = true;
@@ -127,6 +132,7 @@ function onClick(event) {
     return;
   }
   if (action === 'lock') {
+    stopAutoRefresh();
     state.unlocked = false;
     state.pin = '';
     state.orders = [];
@@ -258,6 +264,7 @@ async function unlock() {
     await loadData();
     state.unlocked = true;
     sessionSet(PIN_KEY, state.pin);
+    startAutoRefresh();
   } catch (error) {
     state.unlocked = false;
     sessionRemove(PIN_KEY);
@@ -272,31 +279,49 @@ async function unlock() {
   }
 }
 
-async function refresh() {
-  if (state.refreshing) return;
+async function refresh(options = {}) {
+  const quiet = options.quiet === true;
+  if (!state.unlocked || state.refreshing || state.loading) return;
+  if (quiet && (state.busyKey || state.savingExpense || document.visibilityState === 'hidden')) return;
   state.refreshing = true;
   const button = document.querySelector('#refresh');
-  if (button) button.textContent = 'Refreshing…';
+  if (!quiet && button) button.textContent = 'Refreshing…';
   try {
     await loadData();
     if (state.tab === 'reports') {
       syncPresetRange();
       const from = document.querySelector('#from');
       const to = document.querySelector('#to');
-      if (from) from.value = state.from;
-      if (to) to.value = state.to;
+      if (from && document.activeElement !== from) from.value = state.from;
+      if (to && document.activeElement !== to) to.value = state.to;
       paintChips('[data-action="preset"]', state.preset);
     }
     if (state.tab === 'expenses') fillPayers();
     renderResults();
-    toast('');
+    if (!quiet) toast('');
   } catch (error) {
-    toast(error.message);
+    if (!quiet) toast(error.message);
   } finally {
     state.refreshing = false;
     const again = document.querySelector('#refresh');
-    if (again) again.textContent = 'Refresh';
+    if (!quiet && again) again.textContent = 'Refresh';
   }
+}
+
+function startAutoRefresh() {
+  stopAutoRefresh();
+  refreshTimer = window.setInterval(() => refresh({ quiet: true }), REFRESH_MS);
+  document.addEventListener('visibilitychange', refreshWhenVisible);
+}
+
+function stopAutoRefresh() {
+  window.clearInterval(refreshTimer);
+  refreshTimer = 0;
+  document.removeEventListener('visibilitychange', refreshWhenVisible);
+}
+
+function refreshWhenVisible() {
+  if (document.visibilityState === 'visible') refresh({ quiet: true });
 }
 
 async function loadData() {
@@ -575,11 +600,21 @@ function orderResults() {
   const more = shown.length > visible.length
     ? `<p class="muted">Showing 200 of ${shown.length}. Search to narrow the list.</p>`
     : '';
+  const paneer = paneerTotals(shown);
   return `
     <section class="stats">
       <article><span>Active</span><strong>${stats.active}</strong></article>
       <article><span>To deliver</span><strong>${stats.toDeliver}</strong></article>
       <article><span>To collect</span><strong>${escapeHtml(formatInr(stats.toCollect))}</strong></article>
+    </section>
+    <section class="stats types" aria-label="Paneer ordered">
+      ${paneer.map((row) => `
+        <article>
+          <span>${escapeHtml(row.type)}</span>
+          <strong>${escapeHtml(formatGrams(row.grams))}</strong>
+          <small>${row.orders} ${row.orders === 1 ? 'order' : 'orders'} · ${escapeHtml(formatInr(row.amount))}</small>
+        </article>
+      `).join('')}
     </section>
     <p class="muted">Tap Delivered or Paid. Tap again if you marked it by mistake. ${escapeHtml(refreshedLine())}</p>
     ${visible.length ? `<div class="cards">${visible.map(orderCard).join('')}</div>${more}` : `<p class="empty">${escapeHtml(emptyOrders())}</p>`}
@@ -720,14 +755,14 @@ function whenLabel(order) {
 function emptyOrders() {
   if (state.query.trim()) return 'Nothing matches that search.';
   if (state.view === 'done') return 'No delivered and paid orders yet.';
-  if (state.view === 'all') return 'No orders yet. Refresh after a resident places one.';
+  if (state.view === 'all') return 'No orders yet. New orders appear here automatically.';
   return 'No active orders. Orders you have marked both delivered and paid are under Done.';
 }
 
 function refreshedLine() {
-  if (!state.loadedAt) return 'Refresh to see new orders.';
+  if (!state.loadedAt) return 'New orders appear automatically.';
   const time = state.loadedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-  return `Updated ${time}. Refresh to see new orders.`;
+  return `Updated ${time}. New orders appear automatically.`;
 }
 
 function fillPayers() {

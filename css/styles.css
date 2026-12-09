@@ -200,6 +200,11 @@ button.text {
   margin: 4px 0 12px;
 }
 
+.stats.types {
+  grid-template-columns: 1fr 1fr;
+  margin-top: -4px;
+}
+
 .stats article,
 .card,
 .due {
