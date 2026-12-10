@@ -66,6 +66,50 @@ const SLOTS = {
   '19:00': '7-9 PM',
 };
 
+const PENDING_LATE_MINUTES = 12 * 60;
+
+export function pendingFor(stamp, now = new Date()) {
+  const minutes = pendingMinutes(stamp, now);
+  if (minutes == null) return '';
+  if (minutes < 1) return 'less than a minute';
+  if (minutes < 60) return countLabel(minutes, 'minute');
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return countLabel(hours, 'hour');
+  const days = Math.floor(hours / 24);
+  const leftover = hours % 24;
+  const daysLabel = countLabel(days, 'day');
+  return leftover ? `${daysLabel} ${countLabel(leftover, 'hour')}` : daysLabel;
+}
+
+export function pendingLong(stamp, now = new Date()) {
+  const minutes = pendingMinutes(stamp, now);
+  return minutes != null && minutes >= PENDING_LATE_MINUTES;
+}
+
+function pendingMinutes(stamp, now) {
+  const marked = istStamp(stamp);
+  if (!marked) return null;
+  return Math.max(0, Math.floor((now.getTime() - marked.getTime()) / 60000));
+}
+
+function countLabel(value, unit) {
+  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+}
+
+function istStamp(stamp) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(stamp || '').trim());
+  if (!match) return null;
+  const utc = Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  ) - (330 * 60 * 1000);
+  const date = new Date(utc);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatTime(value) {
   const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
   if (!match) return '';

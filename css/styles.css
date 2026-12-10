@@ -238,6 +238,90 @@ button.text {
 
 .stats .qty strong { margin: 0; font-size: 1rem; }
 
+.stats.ink article {
+  border-color: #0a2038;
+  background: #0e2a47;
+  color: #f4f9fd;
+  box-shadow: 0 8px 24px rgba(8, 24, 42, 0.18);
+}
+
+.stats.ink span,
+.stats.ink small { color: #b7cfe4; }
+
+.stats.ink strong { color: #ffffff; }
+
+.plan { margin: 0 0 14px; }
+
+.plan h2 { margin-bottom: 8px; }
+
+.plan-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.plan-date {
+  padding: 12px;
+  border: 1px solid #0a2038;
+  border-radius: 16px;
+  background: #0e2a47;
+  color: #f4f9fd;
+  box-shadow: 0 8px 24px rgba(8, 24, 42, 0.18);
+}
+
+.plan-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-date h3 { margin: 0; color: #f4f9fd; font-size: 0.95rem; }
+
+.plan-date .qty small,
+.plan-slot h4 { color: #b7cfe4; }
+
+.plan-date .qty strong {
+  margin: 0;
+  color: #ffffff;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-slots {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.plan-slot {
+  padding-top: 8px;
+  border-top: 1px solid rgba(185, 208, 230, 0.28);
+}
+
+.plan-slot h4 {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.plan-slot .qty { margin-top: 4px; }
+
+.plan-societies {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-societies li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
 .stats article,
 .card,
 .due {
@@ -318,6 +402,12 @@ button.text {
 
 .resident { margin: 8px 0 0; color: var(--good); font-weight: 700; }
 
+.wait { margin: 6px 0 0; font-weight: 700; }
+
+.wait.is-fresh { color: var(--good); }
+
+.wait.is-late { color: var(--danger); }
+
 .actions { margin-top: 12px; }
 
 .choice {
@@ -335,6 +425,28 @@ button.text {
 .choice.is-on { background: #0e4d8a; border-color: #0e4d8a; color: white; }
 
 .choice.paid.is-on { background: var(--good); border-color: var(--good); }
+
+a.whatsapp,
+.whatsapp.is-missing {
+  display: flex;
+  flex: 1.4;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #128c7e;
+  color: white;
+  font-size: 0.95rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
+.whatsapp.is-missing {
+  background: #d5e6f6;
+  color: var(--muted);
+}
 
 details { margin-top: 10px; color: var(--muted); }
 

@@ -199,6 +199,7 @@ export function filterOrders(orders, options = {}) {
     const closed = order.delivered && order.paymentConfirmed;
     if (view === 'active' && closed) return false;
     if (view === 'completed' && !closed) return false;
+    if (view === 'unpaid' && !(order.delivered && !order.paymentConfirmed)) return false;
     if (!query) return true;
     const haystack = [
       order.name,
@@ -248,6 +249,109 @@ export function paneerTotals(orders) {
       amount: sumAmounts(matched),
     };
   });
+}
+
+const SOCIETY_ORDER = ['elysian', 'nottinghill', 'sparkle'];
+const SLOT_ORDER = ['08:00', '13:00', '19:00'];
+
+function paneerLabel(value) {
+  const text = String(value || '').trim();
+  const known = PANEER_TYPES.find((type) => type.toLowerCase() === text.toLowerCase());
+  return known || text || 'Paneer';
+}
+
+function paneerRows(orders) {
+  const totals = new Map();
+  orders.forEach((order) => {
+    const type = paneerLabel(order.paneerType);
+    totals.set(type, (totals.get(type) || 0) + (Number(order.grams) || 0));
+  });
+  const rows = [];
+  PANEER_TYPES.forEach((type) => {
+    const grams = totals.get(type) || 0;
+    if (grams) rows.push({ type, grams });
+    totals.delete(type);
+  });
+  [...totals.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .forEach(([type, grams]) => {
+      if (grams) rows.push({ type, grams });
+    });
+  return rows;
+}
+
+function slotKey(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
+  if (!match) return '';
+  return `${String(Number(match[1])).padStart(2, '0')}:${match[2]}`;
+}
+
+function societyRows(orders) {
+  const societies = new Map();
+  orders.forEach((order) => {
+    const key = order.societyKey || 'other';
+    if (!societies.has(key)) {
+      societies.set(key, { key, name: order.societyName || key, orders: [] });
+    }
+    societies.get(key).orders.push(order);
+  });
+  return [...societies.values()]
+    .map((row) => ({ key: row.key, name: row.name, types: paneerRows(row.orders) }))
+    .filter((row) => row.types.length)
+    .sort((a, b) => {
+      const left = SOCIETY_ORDER.indexOf(a.key);
+      const right = SOCIETY_ORDER.indexOf(b.key);
+      const leftRank = left === -1 ? SOCIETY_ORDER.length : left;
+      const rightRank = right === -1 ? SOCIETY_ORDER.length : right;
+      return leftRank - rightRank || a.name.localeCompare(b.name);
+    });
+}
+
+function slotRows(orders) {
+  const slots = new Map();
+  orders.forEach((order) => {
+    const time = slotKey(order.deliveryTime);
+    if (!slots.has(time)) slots.set(time, []);
+    slots.get(time).push(order);
+  });
+  return [...slots.keys()]
+    .sort((left, right) => {
+      if (!left) return 1;
+      if (!right) return -1;
+      const leftRank = SLOT_ORDER.indexOf(left);
+      const rightRank = SLOT_ORDER.indexOf(right);
+      const leftOrder = leftRank === -1 ? SLOT_ORDER.length : leftRank;
+      const rightOrder = rightRank === -1 ? SLOT_ORDER.length : rightRank;
+      return leftOrder - rightOrder || left.localeCompare(right);
+    })
+    .map((time) => {
+      const list = slots.get(time);
+      return { time, types: paneerRows(list), societies: societyRows(list) };
+    });
+}
+
+export function deliveryPlan(orders) {
+  const pending = orders.map(normalizeOrder).filter((order) => !order.delivered && gramsOf([order]) > 0);
+  const byDate = new Map();
+  pending.forEach((order) => {
+    const date = order.deliveryDate || '';
+    if (!byDate.has(date)) byDate.set(date, []);
+    byDate.get(date).push(order);
+  });
+  return [...byDate.keys()]
+    .sort((left, right) => {
+      if (!left) return 1;
+      if (!right) return -1;
+      return left.localeCompare(right);
+    })
+    .map((date) => {
+      const list = byDate.get(date);
+      return {
+        date,
+        types: paneerRows(list),
+        slots: slotRows(list),
+      };
+    });
 }
 
 export function doneStats(orders) {

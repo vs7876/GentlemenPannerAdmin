@@ -8,11 +8,14 @@ import {
   formatMobile,
   formatMonth,
   formatTime,
+  pendingFor,
+  pendingLong,
   parseAmount,
   todayIso,
 } from './format.js';
 import {
   activeStats,
+  deliveryPlan,
   doneStats,
   paneerTotals,
   expensesToCsv,
@@ -62,7 +65,7 @@ const state = {
   pendingDelete: '',
 };
 
-const month = rangeForPreset('month', state.today);
+const month = rangeForPreset('month', state.today) || { from: state.today, to: state.today };
 state.from = month.from;
 state.to = month.to;
 
@@ -72,7 +75,19 @@ const app = document.querySelector('#app');
 app.addEventListener('click', onClick);
 app.addEventListener('submit', onSubmit);
 app.addEventListener('input', onInput);
-boot();
+try {
+  boot();
+  window.__gpReady = true;
+} catch (error) {
+  window.__gpReady = true;
+  app.innerHTML = `
+    <section class="shell narrow">
+      <p class="eyebrow">Admin</p>
+      <h1>Gentlemen Paneer</h1>
+      <p class="error">${escapeHtml(error && error.message ? error.message : 'This page did not start.')}</p>
+    </section>
+  `;
+}
 
 function boot() {
   if (currentUrl() && pinAccepted(state.pin)) {
@@ -625,6 +640,7 @@ function orderControls() {
     <div class="chips">
       ${chip('view', 'active', 'Active', state.view === 'active')}
       ${chip('view', 'done', 'Done', state.view === 'done')}
+      ${chip('view', 'pending', 'Pending payment', state.view === 'pending')}
       ${chip('view', 'all', 'All orders', state.view === 'all')}
     </div>
     <label class="search">Search
@@ -673,7 +689,7 @@ function reportControls() {
 }
 
 function orderResults() {
-  const view = state.view === 'done' ? 'completed' : state.view;
+  const view = state.view === 'done' ? 'completed' : state.view === 'pending' ? 'unpaid' : state.view;
   const stats = activeStats(filterOrders(state.orders, {
     societyKey: state.society,
     view: 'all',
@@ -690,29 +706,81 @@ function orderResults() {
     : '';
   const paneer = paneerTotals(shown);
   const done = state.view === 'done';
+  const pending = state.view === 'pending';
+  const hint = pending
+    ? `Delivered orders that are not marked paid. ${escapeHtml(refreshedLine())}`
+    : `Tap Delivered or Paid. Tap again if you marked it by mistake. ${escapeHtml(refreshedLine())}`;
   return `
-    <section class="stats">
-      ${done ? doneHeadline(shown) : `
+    <section class="stats ink">
+      ${pending ? pendingHeadline(shown) : done ? doneHeadline(shown) : `
         <article><span>Active</span><strong>${stats.active}</strong></article>
         <article><span>To deliver</span><strong>${stats.toDeliver}</strong></article>
         <article><span>To collect</span><strong>${escapeHtml(formatInr(stats.toCollect))}</strong></article>
       `}
     </section>
-    <section class="stats types" aria-label="Paneer ordered">
-      ${paneer.map((row) => `
-        <article>
-          <span>${escapeHtml(row.type)}</span>
-          <div class="qty">
-            <p><small>Delivered</small><strong>${escapeHtml(formatGrams(row.deliveredGrams))}</strong></p>
-            ${done
-              ? `<p><small>Collected</small><strong>${escapeHtml(formatInr(row.amount))}</strong></p>`
-              : `<p><small>Pending</small><strong>${escapeHtml(formatGrams(row.pendingGrams))}</strong></p>`}
-          </div>
-        </article>
-      `).join('')}
+    ${pending ? '' : `
+      <section class="stats types ink" aria-label="Paneer ordered">
+        ${paneer.map((row) => `
+          <article>
+            <span>${escapeHtml(row.type)}</span>
+            <div class="qty">
+              <p><small>Delivered</small><strong>${escapeHtml(formatGrams(row.deliveredGrams))}</strong></p>
+              ${done
+                ? `<p><small>Collected</small><strong>${escapeHtml(formatInr(row.amount))}</strong></p>`
+                : `<p><small>Pending</small><strong>${escapeHtml(formatGrams(row.pendingGrams))}</strong></p>`}
+            </div>
+          </article>
+        `).join('')}
+      </section>
+    `}
+    ${done || pending ? '' : deliveryPlanHtml(shown)}
+    <p class="muted">${hint}</p>
+    ${visible.length ? `<div class="cards">${visible.map((order) => pending ? paymentCard(order) : orderCard(order)).join('')}</div>${more}` : `<p class="empty">${escapeHtml(emptyOrders())}</p>`}
+  `;
+}
+
+function deliveryPlanHtml(orders) {
+  const plan = deliveryPlan(orders);
+  if (!plan.length) return '';
+  return `
+    <section class="plan" aria-label="Quantity to deliver">
+      <h2>To deliver by date</h2>
+      <div class="plan-dates">
+        ${plan.map((day) => `
+          <article class="plan-date">
+            <div class="plan-top">
+              <h3>${escapeHtml(formatDate(day.date) || 'No delivery date')}</h3>
+              ${day.date && day.date < state.today ? '<span class="pill warn">Overdue</span>' : ''}
+            </div>
+            <div class="qty">
+              ${day.types.map((row) => `
+                <p><small>${escapeHtml(row.type)}</small><strong>${escapeHtml(formatGrams(row.grams))}</strong></p>
+              `).join('')}
+            </div>
+            <div class="plan-slots">
+              ${day.slots.map((slot) => `
+                <section class="plan-slot">
+                  <h4>${escapeHtml(formatTime(slot.time) || 'No slot')}</h4>
+                  <div class="qty">
+                    ${slot.types.map((row) => `
+                      <p><small>${escapeHtml(row.type)}</small><strong>${escapeHtml(formatGrams(row.grams))}</strong></p>
+                    `).join('')}
+                  </div>
+                  <ul class="plan-societies">
+                    ${slot.societies.map((society) => `
+                      <li>
+                        <span class="pill${societyTone(society.key)}">${escapeHtml(shortName(society))}</span>
+                        <span>${society.types.map((row) => `${escapeHtml(row.type)} ${escapeHtml(formatGrams(row.grams))}`).join(' · ')}</span>
+                      </li>
+                    `).join('')}
+                  </ul>
+                </section>
+              `).join('')}
+            </div>
+          </article>
+        `).join('')}
+      </div>
     </section>
-    <p class="muted">Tap Delivered or Paid. Tap again if you marked it by mistake. ${escapeHtml(refreshedLine())}</p>
-    ${visible.length ? `<div class="cards">${visible.map(orderCard).join('')}</div>${more}` : `<p class="empty">${escapeHtml(emptyOrders())}</p>`}
   `;
 }
 
@@ -762,6 +830,62 @@ function reportResults() {
       ${series.length ? `<ul class="rows">${series.map((row) => seriesItem(row, report.grain)).join('')}</ul>` : '<p class="empty">Nothing recorded in this range.</p>'}
     </section>
   `;
+}
+
+function pendingHeadline(orders) {
+  const amount = orders.reduce((total, order) => total + (Number(order.amount) || 0), 0);
+  const grams = orders.reduce((total, order) => total + (Number(order.grams) || 0), 0);
+  return `
+    <article><span>Pending</span><strong>${orders.length}</strong></article>
+    <article><span>Delivered</span><strong>${escapeHtml(formatGrams(grams))}</strong></article>
+    <article><span>To collect</span><strong>${escapeHtml(formatInr(amount))}</strong></article>
+  `;
+}
+
+function paymentCard(order) {
+  const busy = state.busyKey === `${order.societyKey}:${order.orderId}`;
+  const mobile = /^[6-9]\d{9}$/.test(order.mobile)
+    ? `<a href="tel:+91${order.mobile}">${escapeHtml(formatMobile(order.mobile))}</a>`
+    : escapeHtml(order.mobile || 'No mobile');
+  const reminder = whatsappHref(order);
+  return `
+    <article class="card${busy ? ' is-busy' : ''}">
+      <div class="card-top">
+        <span class="pill${societyTone(order.societyKey)}">${escapeHtml(shortName({ key: order.societyKey, name: order.societyName }))}</span>
+        <span class="when">${escapeHtml(whenLabel(order))}</span>
+      </div>
+      <h2>${escapeHtml(order.name || 'No name')}</h2>
+      <p class="meta">Flat ${escapeHtml(order.flat || '-')} · ${mobile}</p>
+      <p class="meta">${escapeHtml(order.paneerType)} · ${escapeHtml(formatGrams(order.grams))}</p>
+      <p class="amount">${escapeHtml(formatInr(order.amount))}</p>
+      <p class="wait${pendingLong(order.statusUpdatedAt) ? ' is-late' : ' is-fresh'}">${escapeHtml(paymentWait(order))}</p>
+      <div class="actions">
+        ${reminder
+          ? `<a class="whatsapp" href="${escapeHtml(reminder)}" target="_blank" rel="noopener">WhatsApp reminder</a>`
+          : '<span class="whatsapp is-missing">No WhatsApp number</span>'}
+        <button type="button" class="choice paid" data-action="toggle-paid" data-society="${escapeHtml(order.societyKey)}" data-order="${escapeHtml(order.orderId)}" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : 'Mark paid'}</button>
+      </div>
+    </article>
+  `;
+}
+
+function paymentWait(order) {
+  const waited = pendingFor(order.statusUpdatedAt);
+  return waited ? `Payment pending for ${waited}` : 'Payment pending since delivery';
+}
+
+function whatsappHref(order) {
+  if (!/^[6-9]\d{9}$/.test(order.mobile)) return '';
+  const message = [
+    `Hello ${order.name || 'there'},`,
+    'your paneer order has been delivered.',
+    `${order.paneerType || 'Paneer'} ${formatGrams(order.grams)}, flat ${order.flat || '-'}.`,
+    `Amount due: ${formatInr(order.amount)}.`,
+    'Please complete the payment at your convenience.',
+    'We would be grateful if you could share your feedback on the order.',
+    'Thank you.',
+  ].join(' ');
+  return `https://wa.me/91${order.mobile}?text=${encodeURIComponent(message)}`;
 }
 
 function orderCard(order) {
@@ -864,6 +988,7 @@ function whenLabel(order) {
 function emptyOrders() {
   if (state.query.trim()) return 'Nothing matches that search.';
   if (state.view === 'done') return 'No delivered and paid orders yet.';
+  if (state.view === 'pending') return 'No delivered orders are waiting for payment.';
   if (state.view === 'all') return 'No orders yet. New orders appear here automatically.';
   return 'No active orders. Orders you have marked both delivered and paid are under Done.';
 }

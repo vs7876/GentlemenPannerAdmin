@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { csvCell, formatInr, parseAmount, toCsv } from '../js/format.js';
+import { csvCell, formatInr, parseAmount, pendingFor, pendingLong, toCsv } from '../js/format.js';
 import { isScriptUrl } from '../js/api.js';
 import {
   activeStats,
+  deliveryPlan,
   doneStats,
   paneerTotals,
   expensesToCsv,
@@ -98,6 +99,20 @@ test('ranges longer than a month are grouped by month', () => {
   assert.equal(summarize(orders, [], '2026-12-31', '2026-12-01'), null);
 });
 
+test('pending payment time is counted from the delivery mark', () => {
+  const marked = new Date(Date.UTC(2026, 11, 10, 9, 0) - (330 * 60 * 1000));
+  const after = (ms) => new Date(marked.getTime() + ms);
+  assert.equal(pendingFor('2026-12-10 09:00', after(20 * 60000)), '20 minutes');
+  assert.equal(pendingFor('2026-12-10 09:00', after(5 * 3600000)), '5 hours');
+  assert.equal(pendingFor('2026-12-10 09:00', after(26 * 3600000)), '1 day 2 hours');
+  assert.equal(pendingFor(''), '');
+  assert.equal(pendingLong('2026-12-10 09:00', after(20 * 60000)), false);
+  assert.equal(pendingLong('2026-12-10 09:00', after(11 * 3600000 + 59 * 60000)), false);
+  assert.equal(pendingLong('2026-12-10 09:00', after(12 * 3600000)), true);
+  assert.equal(pendingLong('2026-12-10 09:00', after(26 * 3600000)), true);
+  assert.equal(pendingLong(''), false);
+});
+
 test('active orders stay open until both delivered and paid', () => {
   const orders = [
     order({ orderId: 'open', name: 'Asha', flat: '1088' }),
@@ -106,6 +121,13 @@ test('active orders stay open until both delivered and paid', () => {
   ];
   assert.equal(filterOrders(orders, { view: 'active' }).length, 2);
   assert.equal(filterOrders(orders, { view: 'completed' }).length, 1);
+  assert.deepEqual(
+    filterOrders([
+      ...orders,
+      order({ orderId: 'due', delivered: true, paymentConfirmed: false }),
+    ], { view: 'unpaid' }).map((item) => item.orderId),
+    ['due'],
+  );
   assert.equal(filterOrders(orders, { view: 'active', query: 'asha' })[0].orderId, 'open');
   assert.equal(filterOrders(orders, { societyKey: 'sparkle' })[0].orderId, 'other');
   assert.deepEqual(activeStats(orders), {
@@ -125,6 +147,67 @@ test('done orders report collected totals, not money still due', () => {
   ];
   const done = filterOrders(orders, { view: 'completed' });
   assert.deepEqual(doneStats(done), { done: 3, deliveredGrams: 600, collected: 540 });
+});
+
+test('delivery plan groups pending quantity by date, paneer, and society', () => {
+  const orders = [
+    order({ orderId: 'later', deliveryDate: '2026-12-11', grams: 500, paneerType: 'Malai Paneer', societyKey: 'sparkle', societyName: 'Sparkle Realty' }),
+    order({ orderId: 'delivered', deliveryDate: '2026-12-10', grams: 1000, delivered: true }),
+    order({ orderId: 'nh', deliveryDate: '2026-12-10', deliveryTime: '13:00', grams: 250, paneerType: 'Low Fat Paneer', societyKey: 'nottinghill', societyName: 'Prestige Notting Hill' }),
+    order({ orderId: 'ely', deliveryDate: '2026-12-10', grams: 300, paneerType: 'malai paneer' }),
+    order({ orderId: 'blank', deliveryDate: '', grams: 200, paneerType: 'Low Fat Paneer', societyKey: 'elysian' }),
+  ];
+  assert.deepEqual(deliveryPlan(orders), [
+    {
+      date: '2026-12-10',
+      types: [
+        { type: 'Malai Paneer', grams: 300 },
+        { type: 'Low Fat Paneer', grams: 250 },
+      ],
+      slots: [
+        {
+          time: '08:00',
+          types: [{ type: 'Malai Paneer', grams: 300 }],
+          societies: [
+            { key: 'elysian', name: 'Prestige Elysian', types: [{ type: 'Malai Paneer', grams: 300 }] },
+          ],
+        },
+        {
+          time: '13:00',
+          types: [{ type: 'Low Fat Paneer', grams: 250 }],
+          societies: [
+            { key: 'nottinghill', name: 'Prestige Notting Hill', types: [{ type: 'Low Fat Paneer', grams: 250 }] },
+          ],
+        },
+      ],
+    },
+    {
+      date: '2026-12-11',
+      types: [{ type: 'Malai Paneer', grams: 500 }],
+      slots: [
+        {
+          time: '08:00',
+          types: [{ type: 'Malai Paneer', grams: 500 }],
+          societies: [
+            { key: 'sparkle', name: 'Sparkle Realty', types: [{ type: 'Malai Paneer', grams: 500 }] },
+          ],
+        },
+      ],
+    },
+    {
+      date: '',
+      types: [{ type: 'Low Fat Paneer', grams: 200 }],
+      slots: [
+        {
+          time: '08:00',
+          types: [{ type: 'Low Fat Paneer', grams: 200 }],
+          societies: [
+            { key: 'elysian', name: 'Prestige Elysian', types: [{ type: 'Low Fat Paneer', grams: 200 }] },
+          ],
+        },
+      ],
+    },
+  ]);
 });
 
 test('paneer totals follow the orders currently in view', () => {

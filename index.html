@@ -6,11 +6,46 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#d9e8f7">
   <title>Gentlemen Paneer Admin</title>
-  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/styles.css?v=20261210">
 </head>
 <body>
   <div id="toast" hidden role="status"></div>
-  <div id="app"></div>
-  <script type="module" src="js/app.js"></script>
+  <div id="app">
+    <section class="shell narrow">
+      <p class="eyebrow">Admin</p>
+      <h1>Gentlemen Paneer</h1>
+      <p class="lead">Enter the admin PIN.</p>
+      <form id="pin-form" class="stack" onsubmit="event.preventDefault()">
+        <label>PIN
+          <input name="pin" type="password" autocomplete="current-password" minlength="4" required>
+        </label>
+        <p id="form-error" class="error" hidden></p>
+        <button type="submit" id="pin-submit">Open</button>
+      </form>
+      <button type="button" class="text" data-action="change-url">Change sheet link</button>
+    </section>
+  </div>
+  <script>
+    window.addEventListener('error', function (event) {
+      if (!event.message || window.__gpReady) return;
+      var box = document.getElementById('form-error');
+      if (!box) return;
+      box.hidden = false;
+      box.textContent = 'This page did not start. Hold Shift and click the reload button. ' + event.message;
+    });
+    window.setTimeout(function () {
+      if (window.__gpReady) return;
+      var box = document.getElementById('form-error');
+      if (!box) return;
+      box.hidden = false;
+      box.textContent = 'This page did not start. Hold Shift and click the reload button.';
+    }, 2500);
+    if (navigator.serviceWorker) {
+      navigator.serviceWorker.getRegistrations().then(function (registrations) {
+        registrations.forEach(function (registration) { registration.unregister(); });
+      });
+    }
+  </script>
+  <script type="module" src="js/app.js?v=20261210"></script>
 </body>
 </html>
