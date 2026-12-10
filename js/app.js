@@ -878,11 +878,11 @@ function whatsappHref(order) {
   if (!/^[6-9]\d{9}$/.test(order.mobile)) return '';
   const message = [
     `Hello ${order.name || 'there'},`,
-    'your paneer order has been delivered.',
+    'Your fresh paneer has been delivered. We poured love and care into making it—hope you enjoy every bite!',
     `${order.paneerType || 'Paneer'} ${formatGrams(order.grams)}, flat ${order.flat || '-'}.`,
-    `Amount due: ${formatInr(order.amount)}.`,
+    `Amount due: *${formatInr(order.amount)}.*`,
     'Please complete the payment at your convenience.',
-    'We would be grateful if you could share your feedback on the order.',
+    '_We would be grateful if you could share your feedback on the order as well._',
     'Thank you.',
   ].join(' ');
   return `https://wa.me/91${order.mobile}?text=${encodeURIComponent(message)}`;
