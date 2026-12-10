@@ -877,15 +877,14 @@ function paymentWait(order) {
 function whatsappHref(order) {
   if (!/^[6-9]\d{9}$/.test(order.mobile)) return '';
   const message = [
-    `Hello ${order.name || 'there'},`,
-    'Your fresh paneer has been delivered. We poured love and care into making it—hope you enjoy every bite!',
-    `${order.paneerType || 'Paneer'} ${formatGrams(order.grams)}, flat ${order.flat || '-'}.`,
-    `Amount due: *${formatInr(order.amount)}.*`,
+    `Dear *${order.name || 'there'},*`,
+    'Your fresh paneer has been delivered.\nWe poured love and care into making it, hope you enjoy every bite!',
+    `${order.paneerType || 'Paneer'} ${formatGrams(order.grams)}, flat ${order.flat || '-'}. Amount due: *${formatInr(order.amount)}*.`,
     'Please complete the payment at your convenience.',
     '_We would be grateful if you could share your feedback on the order as well._',
     'Thank you.',
-  ].join(' ');
-  return `https://wa.me/91${order.mobile}?text=${encodeURIComponent(message)}`;
+  ].join('\n\n');
+  return `https://api.whatsapp.com/send?phone=91${order.mobile}&text=${encodeURIComponent(message)}`;
 }
 
 function orderCard(order) {
