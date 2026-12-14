@@ -159,6 +159,7 @@ export function summarize(orders, expenses, from, to) {
     spend,
     spendCount: rangedExpenses.length,
     balance: roundMoney(income - spend),
+    margin: income > 0 ? Math.round(((income - spend) / income) * 1000) / 10 : null,
     bySociety: groupBy(paid, (order) => order.societyKey || order.societyName || 'other', (order, key) => ({
       key,
       name: order.societyName || key,

@@ -356,6 +356,24 @@ button.text {
 
 .neg { color: var(--danger); }
 
+.stats.report { grid-template-columns: 1fr 1fr; }
+
+.stats article.pnl {
+  border-color: #0a2038;
+  background: #0e2a47;
+  color: #f4f9fd;
+  box-shadow: 0 8px 24px rgba(8, 24, 42, 0.18);
+}
+
+.stats article.pnl span,
+.stats article.pnl small { color: #b7cfe4; }
+
+.stats article.pnl strong.up { color: #3ddc97; }
+
+.stats article.pnl strong.down { color: #ff8a80; }
+
+.stats article.pnl strong { color: #ffffff; }
+
 .cards { display: grid; gap: 12px; }
 
 .card { padding: 14px; }
@@ -617,6 +635,8 @@ details p { margin: 6px 0; overflow-wrap: anywhere; }
   .tabs button { flex: 0 0 auto; padding: 0 16px; }
 
   .cards { grid-template-columns: 1fr 1fr; align-items: start; }
+
+  .stats.report { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
   .expense-form {
     display: grid;

@@ -799,16 +799,30 @@ function expenseResults() {
   return `<h2>Recorded</h2><ul class="expenses">${expenses.map(expenseItem).join('')}</ul>`;
 }
 
+function pnlClass(value) {
+  if (value > 0) return 'up';
+  if (value < 0) return 'down';
+  return '';
+}
+
+function formatPnlPercent(value) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const rounded = Math.round(value * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return `${text}%`;
+}
+
 function reportResults() {
   const report = summarize(state.orders, state.expenses, state.from, state.to);
   if (!report) return '<p class="empty">Choose an end date on or after the start date.</p>';
   const series = report.series.filter((row) => row.income || row.spend || row.toCollect);
   return `
     <p class="muted">${escapeHtml(formatDate(report.from))} to ${escapeHtml(formatDate(report.to))}. Collected is orders you marked paid, counted on the delivery date.</p>
-    <section class="stats">
+    <section class="stats report">
       <article><span>Collected</span><strong>${escapeHtml(formatInr(report.income))}</strong><small>${report.incomeCount} orders</small></article>
       <article><span>Spent</span><strong>${escapeHtml(formatInr(report.spend))}</strong><small>${report.spendCount} expenses</small></article>
-      <article><span>Left</span><strong class="${report.balance < 0 ? 'neg' : ''}">${escapeHtml(formatInr(report.balance))}</strong><small>Collected minus spent</small></article>
+      <article class="pnl"><span>PNL</span><strong class="${pnlClass(report.balance)}">${escapeHtml(formatInr(report.balance))}</strong><small>Collected minus spent</small></article>
+      <article class="pnl"><span>PNL %</span><strong class="${pnlClass(report.margin)}">${escapeHtml(formatPnlPercent(report.margin))}</strong><small>PNL divided by collected</small></article>
     </section>
     <article class="due">
       <span>Still to collect in this range</span>
@@ -880,8 +894,9 @@ function whatsappHref(order) {
     `Dear *${order.name || 'there'},*`,
     'Your fresh paneer has been delivered.\nWe poured love and care into making it, hope you enjoy every bite!',
     `${order.paneerType || 'Paneer'} ${formatGrams(order.grams)}, flat ${order.flat || '-'}. Amount due: *${formatInr(order.amount)}*.`,
-    'Please complete the payment at your convenience.',
-    '_We would be grateful if you could share your feedback on the order as well._',
+    'Please complete the payment at your convenience, and share the confirmation or screenshot with us on WhatsApp once done.',
+    'We would be grateful if you could share your feedback on the order as well.',
+    'Note : _If you aren\'t using your paneer on the day it arrives, please store it submerged in water in the refrigerator to maintain its freshness and soft texture._',
     'Thank you.',
   ].join('\n\n');
   return `https://api.whatsapp.com/send?phone=91${order.mobile}&text=${encodeURIComponent(message)}`;

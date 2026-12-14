@@ -73,6 +73,10 @@ test('income counts only confirmed payments inside the dates', () => {
   assert.equal(report.toCollect, 50);
   assert.equal(report.spend, 40);
   assert.equal(report.balance, 160);
+  assert.equal(report.margin, 80);
+  assert.equal(summarize(orders, [expense({ amount: 200, date: '2026-12-02' })], '2026-12-01', '2026-12-31').margin, 0);
+  assert.equal(summarize(orders, [expense({ amount: 250, date: '2026-12-02' })], '2026-12-01', '2026-12-31').margin, -25);
+  assert.equal(summarize([], [expense({ amount: 40, date: '2026-12-02' })], '2026-12-01', '2026-12-31').margin, null);
   assert.equal(report.grain, 'day');
   assert.equal(report.bySociety[0].name, 'Prestige Elysian');
   assert.equal(report.byPayer[0].name, 'Gautam');
