@@ -14,6 +14,7 @@ import {
   rangeForPreset,
   sortExpenses,
   sortForView,
+  businessStats,
   summarize,
 } from '../js/report.js';
 
@@ -101,6 +102,35 @@ test('ranges longer than a month are grouped by month', () => {
   assert.equal(report.series.find((row) => row.key === '2026-12').toCollect, 50);
   assert.equal(report.series.find((row) => row.key === '2026-12').spend, 40);
   assert.equal(summarize(orders, [], '2026-12-31', '2026-12-01'), null);
+});
+
+test('business stats average the selected days and split weekday from weekend', () => {
+  const orders = [
+    order({ orderId: 'mon', deliveryDate: '2026-12-07', grams: 500, amount: 400 }),
+    order({ orderId: 'sat', deliveryDate: '2026-12-12', deliveryTime: '13:00', grams: 250, amount: 200, paneerType: 'Low Fat Paneer', societyKey: 'nottinghill', societyName: 'Prestige Notting Hill' }),
+    order({ orderId: 'sun', deliveryDate: '2026-12-13', deliveryTime: '19:00', grams: 300, amount: 240, societyKey: 'sparkle', societyName: 'Sparkle Realty' }),
+    order({ orderId: 'before', deliveryDate: '2026-12-06', grams: 1000, amount: 900 }),
+    order({ orderId: 'nodate', deliveryDate: '', grams: 100, amount: 90 }),
+  ];
+  const stats = businessStats(orders, '2026-12-07', '2026-12-13');
+  assert.equal(stats.rangeDays, 7);
+  assert.equal(stats.orders, 3);
+  assert.equal(stats.grams, 1050);
+  assert.equal(stats.amount, 840);
+  assert.equal(stats.avgGramsPerDay, 150);
+  assert.equal(stats.avgSalesPerDay, 120);
+  assert.equal(stats.weekday.days, 5);
+  assert.equal(stats.weekday.amount, 400);
+  assert.equal(stats.weekday.avgSalesPerDay, 80);
+  assert.equal(stats.weekend.days, 2);
+  assert.equal(stats.weekend.grams, 550);
+  assert.equal(stats.weekend.amount, 440);
+  assert.equal(stats.peakLabel, 'Monday');
+  assert.equal(stats.byWeekday.find((row) => row.label === 'Saturday').grams, 250);
+  assert.equal(stats.byPaneer.find((row) => row.type === 'Low Fat Paneer').amount, 200);
+  assert.deepEqual(stats.bySociety.map((row) => row.key), ['elysian', 'nottinghill', 'sparkle']);
+  assert.deepEqual(stats.bySlot.map((row) => row.time), ['08:00', '13:00', '19:00']);
+  assert.equal(businessStats(orders, '2026-12-13', '2026-12-07'), null);
 });
 
 test('pending payment time is counted from the delivery mark', () => {

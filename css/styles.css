@@ -493,6 +493,8 @@ details p { margin: 6px 0; overflow-wrap: anywhere; }
 
 .rows small { display: block; color: var(--muted); font-size: 0.75rem; }
 
+.rows .pill { margin-left: 6px; vertical-align: 1px; }
+
 .rows li.series { grid-template-columns: 1fr 1fr; }
 
 .rows li.series .label { grid-column: 1 / -1; font-weight: 700; }

@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+. "$(CDPATH= cd -- "$(dirname "$0")" && pwd)/common.sh"
+
+if server_running; then
+  echo "Admin page is already running at $URL"
+  exit 0
+fi
+
+if curl -fsS -o /dev/null --max-time 1 "$URL" 2>/dev/null; then
+  echo "Port $PORT is already in use, so the admin page was not started." >&2
+  exit 1
+fi
+
+mkdir -p "$RUN_DIR"
+rm -f "$PID_FILE"
+cd "$ROOT"
+nohup python3 -m http.server "$PORT" --bind "$HOST" >>"$LOG_FILE" 2>&1 &
+echo $! >"$PID_FILE"
+
+i=0
+while [ "$i" -lt 25 ]; do
+  if server_running && curl -fsS -o /dev/null --max-time 1 "$URL" 2>/dev/null; then
+    echo "Admin page is running at $URL"
+    exit 0
+  fi
+  if ! server_running; then
+    echo "The admin page did not stay running. See $LOG_FILE" >&2
+    exit 1
+  fi
+  i=$((i + 1))
+  sleep 0.2
+done
+
+echo "The admin page did not answer at $URL. See $LOG_FILE" >&2
+exit 1

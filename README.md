@@ -37,10 +37,12 @@ Anyone who has both this URL and the PIN can change orders and expenses. Keep th
 The files in this folder are the page. No build step is required.
 
 ```bash
-python3 -m http.server 8766
+./scripts/start
+./scripts/stop
+./scripts/restart
 ```
 
-Open http://127.0.0.1:8766/ . Paste the `/exec` URL, then enter the PIN.
+`start` serves the page at http://127.0.0.1:8766/ . Paste the `/exec` URL, then enter the PIN.
 
 Put that same PIN in [`js/config.js`](js/config.js) as `pin`. The page checks it immediately, so Open does not wait on Google. The script still checks the Settings tab, so the two PINs have to match. You can also paste the web app URL into `appsScriptUrl` in that file, so the phone does not ask for the link again.
 

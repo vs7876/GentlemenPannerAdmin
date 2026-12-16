@@ -355,6 +355,148 @@ export function deliveryPlan(orders) {
     });
 }
 
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEK_FROM_MONDAY = [1, 2, 3, 4, 5, 6, 0];
+
+function utcWeekday(iso) {
+  const { year, month, day } = parts(iso);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+function perDay(total, days, money) {
+  if (!days) return null;
+  return money ? roundMoney(total / days) : Math.round(total / days);
+}
+
+function salesBucket(orders, days) {
+  return {
+    days,
+    orders: orders.length,
+    grams: gramsOf(orders),
+    amount: sumAmounts(orders),
+    avgGramsPerDay: perDay(gramsOf(orders), days, false),
+    avgSalesPerDay: perDay(sumAmounts(orders), days, true),
+  };
+}
+
+function paneerSales(orders) {
+  const totals = new Map();
+  orders.forEach((order) => {
+    const type = paneerLabel(order.paneerType);
+    const current = totals.get(type) || { type, orders: 0, grams: 0, amount: 0 };
+    current.orders += 1;
+    current.grams += Number(order.grams) || 0;
+    current.amount = roundMoney(current.amount + order.amount);
+    totals.set(type, current);
+  });
+  const rows = [];
+  PANEER_TYPES.forEach((type) => {
+    if (!totals.has(type)) return;
+    rows.push(totals.get(type));
+    totals.delete(type);
+  });
+  [...totals.values()]
+    .sort((a, b) => a.type.localeCompare(b.type))
+    .forEach((row) => rows.push(row));
+  return rows;
+}
+
+function societySales(orders) {
+  const societies = new Map();
+  orders.forEach((order) => {
+    const key = order.societyKey || 'other';
+    const current = societies.get(key) || {
+      key,
+      name: order.societyName || key,
+      orders: 0,
+      grams: 0,
+      amount: 0,
+    };
+    current.orders += 1;
+    current.grams += Number(order.grams) || 0;
+    current.amount = roundMoney(current.amount + order.amount);
+    societies.set(key, current);
+  });
+  return [...societies.values()].sort((a, b) => {
+    const left = SOCIETY_ORDER.indexOf(a.key);
+    const right = SOCIETY_ORDER.indexOf(b.key);
+    const leftRank = left === -1 ? SOCIETY_ORDER.length : left;
+    const rightRank = right === -1 ? SOCIETY_ORDER.length : right;
+    return leftRank - rightRank || a.name.localeCompare(b.name);
+  });
+}
+
+function slotSales(orders) {
+  const slots = new Map();
+  orders.forEach((order) => {
+    const time = slotKey(order.deliveryTime);
+    const current = slots.get(time) || { time, orders: 0, grams: 0, amount: 0 };
+    current.orders += 1;
+    current.grams += Number(order.grams) || 0;
+    current.amount = roundMoney(current.amount + order.amount);
+    slots.set(time, current);
+  });
+  return [...slots.values()].sort((a, b) => {
+    if (!a.time) return 1;
+    if (!b.time) return -1;
+    const left = SLOT_ORDER.indexOf(a.time);
+    const right = SLOT_ORDER.indexOf(b.time);
+    const leftRank = left === -1 ? SLOT_ORDER.length : left;
+    const rightRank = right === -1 ? SLOT_ORDER.length : right;
+    return leftRank - rightRank || a.time.localeCompare(b.time);
+  });
+}
+
+export function businessStats(orders, from, to) {
+  if (!isIso(from) || !isIso(to) || from > to) return null;
+  const ranged = orders.map(normalizeOrder).filter((order) => inRange(order.deliveryDate, from, to));
+  const days = eachDay(from, to);
+  const weekdayDays = days.filter((iso) => {
+    const weekday = utcWeekday(iso);
+    return weekday !== 0 && weekday !== 6;
+  });
+  const weekendDays = days.filter((iso) => !weekdayDays.includes(iso));
+  const weekdayOrders = ranged.filter((order) => {
+    const weekday = utcWeekday(order.deliveryDate);
+    return weekday !== 0 && weekday !== 6;
+  });
+  const weekendOrders = ranged.filter((order) => !weekdayOrders.includes(order));
+  const byWeekday = WEEK_FROM_MONDAY.map((weekday) => {
+    const matchedDays = days.filter((iso) => utcWeekday(iso) === weekday);
+    const matchedOrders = ranged.filter((order) => utcWeekday(order.deliveryDate) === weekday);
+    return {
+      label: WEEKDAY_NAMES[weekday],
+      ...salesBucket(matchedOrders, matchedDays.length),
+    };
+  });
+  const peak = byWeekday.reduce((best, row) => {
+    if (!row.amount) return best;
+    if (!best || row.amount > best.amount || (row.amount === best.amount && row.grams > best.grams)) return row;
+    return best;
+  }, null);
+  const activeDays = new Set(ranged.map((order) => order.deliveryDate)).size;
+  return {
+    from,
+    to,
+    rangeDays: days.length,
+    activeDays,
+    orders: ranged.length,
+    grams: gramsOf(ranged),
+    amount: sumAmounts(ranged),
+    avgGramsPerDay: perDay(gramsOf(ranged), days.length, false),
+    avgSalesPerDay: perDay(sumAmounts(ranged), days.length, true),
+    avgOrderGrams: ranged.length ? Math.round(gramsOf(ranged) / ranged.length) : null,
+    avgOrderAmount: ranged.length ? roundMoney(sumAmounts(ranged) / ranged.length) : null,
+    weekday: salesBucket(weekdayOrders, weekdayDays.length),
+    weekend: salesBucket(weekendOrders, weekendDays.length),
+    byWeekday,
+    peakLabel: peak ? peak.label : '',
+    byPaneer: paneerSales(ranged),
+    bySociety: societySales(ranged),
+    bySlot: slotSales(ranged),
+  };
+}
+
 export function doneStats(orders) {
   const list = orders.map(normalizeOrder);
   return {

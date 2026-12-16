@@ -15,6 +15,7 @@ import {
 } from './format.js';
 import {
   activeStats,
+  businessStats,
   deliveryPlan,
   doneStats,
   paneerTotals,
@@ -122,6 +123,7 @@ function renderControls() {
   if (state.tab === 'orders') el.innerHTML = orderControls();
   if (state.tab === 'expenses') el.innerHTML = expenseControls();
   if (state.tab === 'reports') el.innerHTML = reportControls();
+  if (state.tab === 'stats') el.innerHTML = statsControls();
 }
 
 function renderResults() {
@@ -137,6 +139,7 @@ function renderResults() {
   if (state.tab === 'orders') results.innerHTML = orderResults();
   if (state.tab === 'expenses') results.innerHTML = expenseResults();
   if (state.tab === 'reports') results.innerHTML = reportResults();
+  if (state.tab === 'stats') results.innerHTML = statsResults();
 }
 
 function onClick(event) {
@@ -389,7 +392,7 @@ async function refresh(options = {}) {
   if (!quiet && button) button.textContent = 'Refreshing…';
   try {
     await loadData();
-    if (state.tab === 'reports') {
+    if (state.tab === 'reports' || state.tab === 'stats') {
       syncPresetRange();
       const from = document.querySelector('#from');
       const to = document.querySelector('#to');
@@ -621,6 +624,7 @@ function mainTemplate() {
           ${tabButton('orders', 'Orders')}
           ${tabButton('expenses', 'Expenses')}
           ${tabButton('reports', 'Reports')}
+          ${tabButton('stats', 'Stats')}
         </nav>
       </div>
       <div id="warnings"></div>
@@ -669,6 +673,19 @@ function expenseControls() {
 }
 
 function reportControls() {
+  return `${dateControls()}
+    <div class="downloads">
+      <button type="button" class="text" data-action="download-orders">Download orders</button>
+      <button type="button" class="text" data-action="download-expenses">Download expenses</button>
+    </div>
+  `;
+}
+
+function statsControls() {
+  return dateControls();
+}
+
+function dateControls() {
   syncPresetRange();
   return `
     <div class="chips">
@@ -680,10 +697,6 @@ function reportControls() {
     <div class="dates">
       <label>From <input id="from" type="date" value="${state.from}"></label>
       <label>To <input id="to" type="date" value="${state.to}"></label>
-    </div>
-    <div class="downloads">
-      <button type="button" class="text" data-action="download-orders">Download orders</button>
-      <button type="button" class="text" data-action="download-expenses">Download expenses</button>
     </div>
   `;
 }
@@ -844,6 +857,75 @@ function reportResults() {
       ${series.length ? `<ul class="rows">${series.map((row) => seriesItem(row, report.grain)).join('')}</ul>` : '<p class="empty">Nothing recorded in this range.</p>'}
     </section>
   `;
+}
+
+function statsResults() {
+  const stats = businessStats(state.orders, state.from, state.to);
+  if (!stats) return '<p class="empty">Choose an end date on or after the start date.</p>';
+  const orderLine = stats.orders
+    ? `${stats.orders} orders. Average order ${formatGrams(stats.avgOrderGrams)} · ${formatInr(stats.avgOrderAmount)}.`
+    : 'No orders with a delivery date in this range.';
+  return `
+    <p class="muted">${escapeHtml(formatDate(stats.from))} to ${escapeHtml(formatDate(stats.to))}. Sales follow the delivery date and include orders not marked paid yet. Averages use every day in the range. ${escapeHtml(orderLine)}</p>
+    <section class="stats ink report" aria-label="Daily and weekend sales">
+      <article><span>Avg quantity / day</span><strong>${escapeHtml(formatGrams(stats.avgGramsPerDay || 0))}</strong><small>${escapeHtml(formatGrams(stats.grams))} over ${stats.rangeDays} days</small></article>
+      <article><span>Avg sales / day</span><strong>${escapeHtml(formatInr(stats.avgSalesPerDay || 0))}</strong><small>${escapeHtml(formatInr(stats.amount))} over ${stats.rangeDays} days</small></article>
+      <article><span>Weekday sales</span><strong>${escapeHtml(formatInr(stats.weekday.amount))}</strong><small>${escapeHtml(paceNote('weekdays', stats.weekday))}</small></article>
+      <article><span>Weekend sales</span><strong>${escapeHtml(formatInr(stats.weekend.amount))}</strong><small>${escapeHtml(paceNote('weekend days', stats.weekend))}</small></article>
+    </section>
+    <section>
+      <h2>By day</h2>
+      <ul class="rows">${stats.byWeekday.map((row) => weekdayItem(row, row.label === stats.peakLabel)).join('')}</ul>
+    </section>
+    ${stats.byPaneer.length ? `
+      <section class="stats types ink" aria-label="Paneer">
+        ${stats.byPaneer.map((row) => `
+          <article>
+            <span>${escapeHtml(row.type)}</span>
+            <div class="qty">
+              <p><small>Quantity</small><strong>${escapeHtml(formatGrams(row.grams))}</strong></p>
+              <p><small>Sales</small><strong>${escapeHtml(formatInr(row.amount))}</strong></p>
+            </div>
+          </article>
+        `).join('')}
+      </section>
+    ` : ''}
+    <section>
+      <h2>By society</h2>
+      ${salesList(stats.bySociety.map((row) => [shortName(row), `${row.orders} orders · ${formatGrams(row.grams)}`, row.amount]))}
+    </section>
+    <section>
+      <h2>By slot</h2>
+      ${salesList(stats.bySlot.map((row) => [formatTime(row.time) || 'No slot', `${row.orders} orders · ${formatGrams(row.grams)}`, row.amount]))}
+    </section>
+  `;
+}
+
+function paceNote(kind, bucket) {
+  if (!bucket.days) return `No ${kind} in this range`;
+  const average = bucket.avgSalesPerDay == null ? '—' : formatInr(bucket.avgSalesPerDay);
+  const days = bucket.days === 1 ? `1 ${kind.replace(/s$/, '')}` : `${bucket.days} ${kind}`;
+  return `Avg ${average} across ${days} · ${formatGrams(bucket.grams)}`;
+}
+
+function weekdayItem(row, peak) {
+  const days = row.days === 1 ? '1 day' : `${row.days} days`;
+  return `
+    <li>
+      <span>${escapeHtml(row.label)}${peak ? ' <span class="pill">Busiest</span>' : ''}<small>${escapeHtml(days)} · ${row.orders} orders · ${escapeHtml(formatGrams(row.grams))}</small></span>
+      <strong>${escapeHtml(formatInr(row.amount))}</strong>
+    </li>
+  `;
+}
+
+function salesList(rows) {
+  if (!rows.length) return '<p class="empty">Nothing in this range.</p>';
+  return `<ul class="rows">${rows.map(([label, hint, amount]) => `
+    <li>
+      <span>${escapeHtml(label)}<small>${escapeHtml(hint)}</small></span>
+      <strong>${escapeHtml(formatInr(amount))}</strong>
+    </li>
+  `).join('')}</ul>`;
 }
 
 function pendingHeadline(orders) {
